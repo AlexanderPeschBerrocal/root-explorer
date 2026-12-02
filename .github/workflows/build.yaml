@@ -22,36 +22,33 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.6"
+          version-file: uv.lock
           enable-cache: true
 
-      - name: Ensure every uv pin matches the Docker image
-        # Dependabot updates the uv image in the Dockerfile but not setup-uv's
-        # version input or the Read the Docs install, so check them against it.
+      - name: Ensure every setup-uv step installs the uv locked in uv.lock
+        # Without version-file, setup-uv would install the newest uv allowed by
+        # required-version instead of the `uv` dependency group's locked pin.
         run: |
           python3 - <<'PY'
           import re
           from pathlib import Path
 
-          expected = re.search(
-              r"^FROM ghcr\.io/astral-sh/uv:([^@\s]+)@sha256:[0-9a-f]{64} AS uv$",
-              Path("Dockerfile").read_text(),
-              re.M,
-          ).group(1)
-          found = {}
+          steps = {}
           for workflow in sorted(Path(".github/workflows").glob("*.yaml")):
               for step in re.split(r"\n\s*- ", workflow.read_text()):
                   if re.search(r"^\s*uses: astral-sh/setup-uv@", step, re.M):
-                      match = re.search(r'^\s*version: "([^"]+)"', step, re.M)
-                      found.setdefault(workflow.name, []).append(match and match.group(1))
-          found[".readthedocs.yaml"] = re.findall(
-              r"asdf (?:install|global) uv (\S+)", Path(".readthedocs.yaml").read_text()
-          )
-          print(f"Dockerfile: {expected}", *(f"{name}: {pins}" for name, pins in found.items()))
-          assert all(pins and set(pins) == {expected} for pins in found.values()), (
-              "Every setup-uv step and Read the Docs must use the Dockerfile's uv version"
+                      locked = re.search(r"^\s*version-file: uv\.lock$", step, re.M)
+                      pinned = re.search(r"^\s*version:", step, re.M)
+                      steps.setdefault(workflow.name, []).append(bool(locked and not pinned))
+          print(*(f"{name}: {reads_lock}" for name, reads_lock in steps.items()), sep="\n")
+          assert steps and all(all(reads_lock) for reads_lock in steps.values()), (
+              "Every setup-uv step must set version-file: uv.lock and no version"
           )
           PY
+          locked=$(python3 scripts/uv_requirement.py uv.lock | cut -d " " -f 1)
+          installed="uv==$(uv self version --short)"
+          echo "uv.lock: ${locked}, installed: ${installed}"
+          test "${locked}" = "${installed}"
 
       - name: Validate universal lockfile
         # Fails when uv.lock no longer matches the dependencies in pyproject.toml.

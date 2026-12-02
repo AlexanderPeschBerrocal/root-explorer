@@ -61,10 +61,15 @@ deliberately, run `uv lock`, and commit both files.
 It must match the Python version of the Docker base image, which the Docker
 workflow checks; update both together when the base image changes.
 
-uv itself is pinned to the same version in the Dockerfile's digest-pinned uv
-image, every `setup-uv` step and `.readthedocs.yaml`. Dependabot updates only
-the Dockerfile image, so update the other pins in the same pull request; the
-build workflow fails while they differ.
+The uv used by CI, Docker and Read the Docs is set only by the `uv==` pin in
+the `uv` dependency group, which `uv.lock` records with the hashes of its
+wheels. Every `setup-uv` step installs it with `version-file: uv.lock`, which
+the build workflow checks. Docker and Read the Docs install it with pip from
+`scripts/uv_requirement.py`, which makes pip verify the wheel against those
+hashes. Dependabot updates the pin and the lock together, in a pull request
+separate from the other Python dependencies. The group is not part of `dev`,
+so local environments keep the uv you installed; `required-version` under
+`[tool.uv]` only sets the oldest uv that the project supports.
 
 ## Pre-commit hooks
 

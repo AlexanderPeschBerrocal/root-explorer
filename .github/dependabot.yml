@@ -5,8 +5,13 @@ updates:
     schedule:
       interval: "weekly"
     groups:
+      # The `uv` group's pin sets the uv for CI, Docker and Read the Docs, so
+      # update it in its own pull request.
+      uv:
+        patterns: ["uv"]
       python-dependencies:
         patterns: ["*"]
+        exclude-patterns: ["uv"]
     open-pull-requests-limit: 5
   - package-ecosystem: "docker"
     directory: "/"

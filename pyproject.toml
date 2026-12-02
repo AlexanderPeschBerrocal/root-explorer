@@ -43,6 +43,8 @@ typing = ["mypy>=1.11", "pandas-stubs", "scipy-stubs"]
 docs = ["myst-parser", "sphinx>=7", "furo"]
 screenshots = ["playwright>=1.55,<2", "pillow"]
 release = ["bump-my-version==1.5.1"]
+# The uv that CI, Docker and Read the Docs install from uv.lock; not part of dev.
+uv = ["uv==0.13.6"]
 dev = [
     { include-group = "test" },
     { include-group = "lint" },
@@ -55,6 +57,7 @@ dev = [
 ]
 
 [tool.uv]
+# The oldest uv the project supports; CI, Docker and Read the Docs use the `uv` group.
 required-version = ">=0.13.4"
 # Pin the build backend for uv builds (Docker, CI, docs) so that rebuilding a
 # release uses the same tooling; pip installations keep [build-system] ranges.
