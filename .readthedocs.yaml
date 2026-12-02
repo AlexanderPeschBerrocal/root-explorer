@@ -9,14 +9,18 @@ build:
   jobs:
     # The native "method: uv" install can neither enforce the lock nor skip
     # the default dev group, so install the locked docs environment directly.
+    # Install the uv locked in the `uv` dependency group, as CI and Docker do,
+    # verified against the hashes in uv.lock and kept out of the docs venv.
     pre_create_environment:
-      - asdf plugin add uv
-      - asdf install uv 0.13.6
-      - asdf global uv 0.13.6
+      - python scripts/uv_requirement.py uv.lock > "${HOME}/uv-requirement.txt"
+      - >-
+        python -m pip install --disable-pip-version-check --require-hashes
+        --no-deps --only-binary=:all: --target "${HOME}/uv"
+        -r "${HOME}/uv-requirement.txt"
     create_environment:
-      - uv venv "${READTHEDOCS_VIRTUALENV_PATH}"
+      - '"${HOME}/uv/bin/uv" venv "${READTHEDOCS_VIRTUALENV_PATH}"'
     install:
-      - UV_PROJECT_ENVIRONMENT="${READTHEDOCS_VIRTUALENV_PATH}" uv sync --locked --no-default-groups --group docs
+      - UV_PROJECT_ENVIRONMENT="${READTHEDOCS_VIRTUALENV_PATH}" "${HOME}/uv/bin/uv" sync --locked --no-default-groups --group docs
 
 sphinx:
   configuration: docs/source/conf.py
