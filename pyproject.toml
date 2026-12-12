@@ -44,7 +44,7 @@ docs = ["myst-parser", "sphinx>=7", "furo"]
 screenshots = ["playwright>=1.55,<2", "pillow"]
 release = ["bump-my-version==1.5.1"]
 # The uv that CI, Docker and Read the Docs install from uv.lock; not part of dev.
-uv = ["uv==0.13.12"]
+uv = ["uv==0.13.13"]
 dev = [
     { include-group = "test" },
     { include-group = "lint" },
