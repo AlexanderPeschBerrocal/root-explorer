@@ -14,6 +14,7 @@ from root_explorer.analysis.arrays import (
     nth_per_event,
     reduce_per_event,
     validate_raw_event_shapes,
+    validate_variable_event_shapes,
     variable_values_for_values,
 )
 from root_explorer.analysis.variables import evaluate_variable
@@ -348,3 +349,26 @@ def test_new_derived_quantities_reject_mismatched_collections(request, fixture_n
             0,
             12,
         )
+
+
+def test_branches_with_different_inner_lists_cannot_be_plotted_together(tmp_path) -> None:
+    # Both branches hold three values in the first event, so only the inner lists show
+    # that the values do not belong together.
+    path = tmp_path / "nested_lists.root"
+    with uproot.recreate(path) as root_file:
+        root_file.mkrntuple(
+            "Events",
+            {
+                "hits_x": ak.Array([[[1.0], [2.0, 3.0]], [[4.0]]]),
+                "hits_y": ak.Array([[[5.0], [6.0, 7.0]], [[8.0]]]),
+                "other": ak.Array([[[1.0, 2.0], [3.0]], [[4.0]]]),
+            },
+        )
+
+    def validate(first: str, second: str) -> None:
+        specs = [VariableSpec(mode="branch", branch=name) for name in (first, second)]
+        validate_variable_event_shapes(specs, str(path), "Events", 0, None, None, context="Plot")
+
+    validate("hits_x", "hits_y")
+    with pytest.raises(ArrayShapeMismatchError):
+        validate("hits_x", "other")
