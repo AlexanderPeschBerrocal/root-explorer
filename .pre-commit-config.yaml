@@ -1,18 +1,20 @@
 repos:
   # Run the Ruff version locked in uv.lock, so Dependabot updates a single pin.
   # --no-sync never rebuilds the project environment from inside a git hook.
+  # "python -m ruff" fails if that environment lacks Ruff; plain "ruff" could run
+  # another version from PATH.
   - repo: local
     hooks:
       - id: ruff-check
         name: ruff check
-        entry: uv run --no-sync ruff check --force-exclude --fix
+        entry: uv run --no-sync python -m ruff check --force-exclude --fix
         language: system
         types_or: [python, pyi, jupyter]
         require_serial: true
 
       - id: ruff-format
         name: ruff format
-        entry: uv run --no-sync ruff format --force-exclude
+        entry: uv run --no-sync python -m ruff format --force-exclude
         language: system
         types_or: [python, pyi, jupyter]
         require_serial: true
