@@ -54,6 +54,9 @@ COPY --from=builder /opt/venv /opt/venv
 COPY streamlit_app.py ./
 COPY .streamlit ./.streamlit
 
+# Streamlit's wheel has no licence file, but its licence must accompany copies.
+COPY licenses ./licenses
+
 USER appuser
 
 EXPOSE 8501
