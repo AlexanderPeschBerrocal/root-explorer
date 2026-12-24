@@ -1472,16 +1472,16 @@ uv = [
 
 [package.metadata]
 requires-dist = [
-    { name = "awkward" },
+    { name = "awkward", specifier = ">=2.8.12" },
     { name = "fsspec-xrootd", marker = "extra == 'xrootd'", specifier = ">=0.5.0" },
-    { name = "hist" },
-    { name = "matplotlib" },
-    { name = "numpy" },
-    { name = "pandas" },
-    { name = "plotly" },
-    { name = "scipy" },
+    { name = "hist", specifier = ">=2.8.1" },
+    { name = "matplotlib", specifier = ">=3.11.0" },
+    { name = "numpy", specifier = ">=2.2.6" },
+    { name = "pandas", specifier = ">=2.3.3" },
+    { name = "plotly", specifier = ">=6.0.1" },
+    { name = "scipy", specifier = ">=1.15.3" },
     { name = "streamlit", specifier = ">=1.62,<1.69" },
-    { name = "uproot", specifier = ">=5.7.0" },
+    { name = "uproot", specifier = ">=5.7.6" },
 ]
 provides-extras = ["xrootd"]
 
