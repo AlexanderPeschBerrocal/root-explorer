@@ -197,11 +197,14 @@ From an up-to-date, clean `main` checkout with `uv sync --locked` already run:
 
 ```bash
 uv run --no-sync python scripts/release.py patch   # or: release
-git push --follow-tags
+git push --atomic --follow-tags
 ```
 
-The helper does not push, so the commit and tag can be reviewed first. Pushing
-the tag starts the **Publish Docker image** workflow directly.
+The helper does not push, so the commit and tag can be reviewed first. With
+`--atomic`, either both arrive or neither does; otherwise the tag would be
+published even if `main` rejects the commit. Pushing the tag starts the
+**Publish Docker image** workflow directly. If the helper fails before it
+creates the commit, it restores `pyproject.toml` and `uv.lock`.
 
 ## Documentation and screenshots
 
