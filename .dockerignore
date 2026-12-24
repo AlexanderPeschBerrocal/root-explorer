@@ -4,8 +4,9 @@
 .venv
 venv
 
-__pycache__
-*.py[cod]
+# Unlike in .gitignore, a pattern without **/ matches only in the top folder.
+**/__pycache__
+**/*.py[cod]
 
 .pytest_cache
 .mypy_cache
@@ -14,9 +15,12 @@ __pycache__
 
 build
 dist
-*.egg-info
+**/*.egg-info
 
 tests
+
+# The image includes .streamlit, but must never contain local secrets.
+.streamlit/secrets.toml
 
 # The Docker build must include the committed uv.lock.
 .uv-cache
