@@ -46,7 +46,7 @@ def main() -> None:
     )
     st.title(APP_TITLE, anchor=False)
     st.caption(
-        "A general-purpose Streamlit app for interactive plotting and event inspection of HEP ROOT TTrees and RNTuples in the web browser."
+        "Browse TTrees and RNTuples in HEP ROOT files, make plots, fit histograms and inspect individual events."
     )
     with st.sidebar:
         file_context = render_data_input()
