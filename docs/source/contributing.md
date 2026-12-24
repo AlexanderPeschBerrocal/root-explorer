@@ -60,8 +60,8 @@ deliberately, run `uv lock`, and commit both files.
 The `FROM` line of the `Dockerfile` is the only place that sets the exact
 Python release. The test workflow reads it and runs the suite on that release,
 and the Docker workflow checks that the image runs it, so a Dependabot update
-of the base image needs no other change. `.python-version` only selects Python
-3.12 for local environments and the other CI jobs.
+of the base image needs no other change. Local environments and the other CI
+jobs use any Python that `requires-python` in `pyproject.toml` allows.
 
 The uv used by CI, Docker and Read the Docs is set only by the `uv==` pin in
 the `uv` dependency group, which `uv.lock` records with the hashes of its
