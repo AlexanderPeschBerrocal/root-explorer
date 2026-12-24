@@ -12,7 +12,6 @@ on:
       target_branch:
         description: "Existing review branch receiving the images (not main)"
         required: true
-        default: "docs/74-readthedocs"
         type: string
 
 permissions:
