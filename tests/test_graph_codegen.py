@@ -17,7 +17,7 @@ from matplotlib.container import ErrorbarContainer
 
 from root_explorer.io.graphs import read_graph
 from root_explorer.plotting.graph_codegen import generate_graph_plot_code
-from root_explorer.plotting.graphs import GraphPlotSpec, render_graph_plot
+from root_explorer.plotting.graphs import GraphPlotSpec, render_graph_data
 
 GRAPH_FIXTURE = Path(__file__).parent / "data" / "test_objects.root"
 
@@ -45,7 +45,8 @@ def _execute_export(spec: GraphPlotSpec):
     assert "import root_explorer" not in source
     assert "import streamlit" not in source
 
-    canonical_figure = render_graph_plot(spec)
+    graph = read_graph(spec.root_path, spec.object_path)
+    canonical_figure = render_graph_data(graph, spec.style, spec.labels)
     with _executed_generated_module(source) as module:
         module.plt.show = lambda: None
         module.main()

@@ -445,7 +445,6 @@ class ObjectInfo:
     name: str
     path: str
     volume: str
-    volume_seq: int
     material: str
     solid: str
     solid_type: str
@@ -846,7 +845,6 @@ class SceneBuilder:
                 name=path.rsplit("/", 1)[-1],
                 path=path,
                 volume=volume.name,
-                volume_seq=volume.seq,
                 material=volume.material,
                 solid=solid_name,
                 solid_type=solid_type,

@@ -45,6 +45,7 @@ from .plots import (
     render_static_plot,
     resolve_scatter_color_style,
     select_plot_values,
+    unpack_plot_arrays,
 )
 
 STATIC_PLOT_TYPES = frozenset({"1D histogram", "2D histogram", "2D scatter"})
@@ -200,7 +201,7 @@ def prepare_static_plot(spec: StaticPlotSpec) -> PreparedStaticPlot:
         cuts.append((cut_values, bounds[0], bounds[1]))
 
     arrays, excluded_count = select_plot_values(arrays, cuts)
-    x, y, weights, color = _unpack_prepared_arrays(
+    x, y, _, weights, color = unpack_plot_arrays(
         arrays,
         has_y=spec.y_spec is not None,
         has_weights=spec.weight_branch is not None,
@@ -404,21 +405,3 @@ def render_prepared_static_plot(
     except Exception:
         plt.close(figure)
         raise
-
-
-def _unpack_prepared_arrays(
-    arrays: list[np.ndarray],
-    *,
-    has_y: bool,
-    has_weights: bool,
-    has_color: bool,
-) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
-    index = 0
-    x = arrays[index]
-    index += 1
-    y = arrays[index] if has_y else None
-    index += int(has_y)
-    weights = arrays[index] if has_weights else None
-    index += int(has_weights)
-    color = arrays[index] if has_color else None
-    return x, y, weights, color

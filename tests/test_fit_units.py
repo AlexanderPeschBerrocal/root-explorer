@@ -7,9 +7,9 @@ Gaussian with their own erf expression and solve in well-conditioned coordinates
 
 from __future__ import annotations
 
-import hist
 import numpy as np
 import pytest
+from conftest import _histogram
 from scipy.optimize import least_squares
 from scipy.special import erf
 
@@ -19,18 +19,6 @@ from root_explorer.analysis.fitting import (
     fit_histogram_1d,
     model_bin_integrals,
 )
-
-
-def _histogram(edges, contents, *, variances=None) -> hist.Hist:
-    axis = hist.axis.Variable(edges)
-    if variances is None:
-        histogram = hist.Hist(axis, storage=hist.storage.Double())
-        histogram.view()[...] = contents
-    else:
-        histogram = hist.Hist(axis, storage=hist.storage.Weight())
-        histogram.view().value[...] = contents
-        histogram.view().variance[...] = variances
-    return histogram
 
 
 def _gaussian_counts(edges, amplitude, mu, sigma) -> np.ndarray:

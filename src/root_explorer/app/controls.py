@@ -878,7 +878,6 @@ def plot_style_controls(
     plot_type: str,
     *,
     color_enabled: bool = False,
-    default_bins: int = 100,
     default_marker_size_2d: float = 2.0,
     default_marker_size_3d: float = 2.5,
     default_opacity_2d: float = 0.45,

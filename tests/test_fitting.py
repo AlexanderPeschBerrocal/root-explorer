@@ -2,9 +2,9 @@
 
 from itertools import pairwise
 
-import hist
 import numpy as np
 import pytest
+from conftest import _histogram
 
 from root_explorer.analysis.fitting import (
     FIT_MODELS,
@@ -13,18 +13,6 @@ from root_explorer.analysis.fitting import (
     model_bin_integrals,
     model_density,
 )
-
-
-def _histogram(edges, contents, *, variances=None):
-    axis = hist.axis.Variable(edges)
-    if variances is None:
-        h = hist.Hist(axis, storage=hist.storage.Double())
-        h.view()[...] = contents
-    else:
-        h = hist.Hist(axis, storage=hist.storage.Weight())
-        h.view().value[...] = contents
-        h.view().variance[...] = variances
-    return h
 
 
 @pytest.mark.parametrize(

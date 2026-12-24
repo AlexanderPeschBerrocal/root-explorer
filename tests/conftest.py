@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import awkward as ak
+import hist
 import numpy as np
 import pytest
 import streamlit as st
@@ -147,6 +148,19 @@ def _generate_object_only_root(output_path: Path) -> Path:
         analysis["h_values"] = histogram
         analysis["note"] = "metadata only"
     return output_path
+
+
+def _histogram(edges, contents, *, variances=None) -> hist.Hist:
+    """Make a histogram with these bin contents and, optionally, variances."""
+    axis = hist.axis.Variable(edges)
+    if variances is None:
+        histogram = hist.Hist(axis, storage=hist.storage.Double())
+        histogram.view()[...] = contents
+    else:
+        histogram = hist.Hist(axis, storage=hist.storage.Weight())
+        histogram.view().value[...] = contents
+        histogram.view().variance[...] = variances
+    return histogram
 
 
 @pytest.fixture(autouse=True)

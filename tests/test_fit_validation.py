@@ -13,24 +13,13 @@ from types import SimpleNamespace
 import hist
 import numpy as np
 import pytest
+from conftest import _histogram
 from streamlit.testing.v1 import AppTest
 
 from root_explorer.analysis import fitting
 from root_explorer.analysis.fitting import FitConfig, fit_histogram_1d, model_bin_integrals
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-
-
-def _histogram(edges, contents, *, variances=None) -> hist.Hist:
-    axis = hist.axis.Variable(edges)
-    if variances is None:
-        histogram = hist.Hist(axis, storage=hist.storage.Double())
-        histogram.view()[...] = contents
-    else:
-        histogram = hist.Hist(axis, storage=hist.storage.Weight())
-        histogram.view().value[...] = contents
-        histogram.view().variance[...] = variances
-    return histogram
 
 
 TRUE_PARAMETERS = {
