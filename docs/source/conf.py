@@ -1,5 +1,6 @@
 """Sphinx configuration for the ROOT Explorer user documentation."""
 
+import os
 from importlib.metadata import version as distribution_version
 
 project = "ROOT Explorer"
@@ -17,4 +18,9 @@ myst_heading_anchors = 3
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
 html_theme = "furo"
 # Furo offers an automatic light/dark setting and a visible theme switcher.
-html_title = f"{project} {release} documentation"
+# Read the Docs builds "latest" from main, which is ahead of the release whose number
+# the package still carries, so do not present it as that release's documentation.
+if os.environ.get("READTHEDOCS_VERSION") == "latest":
+    html_title = f"{project} development documentation"
+else:
+    html_title = f"{project} {release} documentation"
