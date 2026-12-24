@@ -8,6 +8,7 @@
 [![Tests](https://github.com/AlexanderPeschBerrocal/root-explorer/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/AlexanderPeschBerrocal/root-explorer/actions/workflows/test.yaml?query=branch%3Amain)
 [![Latest release](https://img.shields.io/github/v/release/AlexanderPeschBerrocal/root-explorer)](https://github.com/AlexanderPeschBerrocal/root-explorer/releases/latest)
 [![Documentation](https://readthedocs.org/projects/root-explorer/badge/?version=stable)](https://root-explorer.readthedocs.io/en/stable/)
+[![Licence](https://img.shields.io/github/license/AlexanderPeschBerrocal/root-explorer)](https://github.com/AlexanderPeschBerrocal/root-explorer/blob/main/LICENSE)
 
 **Explore HEP ROOT files directly in your browser.** ROOT Explorer is an interactive Streamlit app for browsing TTrees, RNTuples and stored ROOT objects, making plots, fitting histograms and inspecting individual events.
 
