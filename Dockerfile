@@ -1,6 +1,7 @@
 # Build and runtime use the same immutable, multi-platform Python base.
-# Keep .python-version at this Python release; the Docker workflow checks it.
-FROM python:3.12.15-slim-bookworm@sha256:6a0e06f5ba0b373d051aabd3fffb9b873f27f9a2a3a14bcbe37dee6f0e3bbc70 AS base
+# This line alone sets the exact Python release: the test workflow reads it, so a
+# Dependabot update of the base image needs no other change.
+FROM python:3.12.16-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 AS base
 
 
 # ----- Build stage -----------------------------------------------------------
