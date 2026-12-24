@@ -74,7 +74,7 @@ ROOT Explorer, Streamlit or PyROOT to be installed:
 ```bash
 python3.12 -m venv .plot-venv
 source .plot-venv/bin/activate
-python -m pip install numpy awkward "uproot>=5.7" hist matplotlib scipy
+python -m pip install numpy awkward "uproot>=5.7.6" hist matplotlib scipy
 python root_explorer_plot.py
 ```
 

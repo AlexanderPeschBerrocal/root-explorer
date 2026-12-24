@@ -19,16 +19,18 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
 ]
+# The full test suite passes with exactly these minimum versions.
 dependencies = [
-    "awkward",
-    "hist",
-    "matplotlib",
-    "numpy",
-    "pandas",
-    "plotly",
-    "scipy",
+    "awkward>=2.8.12",
+    "hist>=2.8.1",
+    "matplotlib>=3.11.0",
+    "numpy>=2.2.6",
+    "pandas>=2.3.3",
+    "plotly>=6.0.1",
+    "scipy>=1.15.3",
     "streamlit>=1.62,<1.69",
-    "uproot>=5.7.0",
+    # Older versions give wrong TProfile values or fail to open TProfile2D objects.
+    "uproot>=5.7.6",
 ]
 
 [project.optional-dependencies]
@@ -79,7 +81,8 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-root_explorer = ["assets/*.png"]
+# Only the icon that the app loads; the other icons stay in the repository.
+root_explorer = ["assets/root-explorer-app-icon-transparent-edges.png"]
 
 [tool.coverage.run]
 # Measure branches too; CI runs pytest with --cov (see .github/workflows/test.yaml).
