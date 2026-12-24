@@ -161,24 +161,26 @@ def model_density(
         return evaluate_fit_expression(expression, x, parameters)
     amplitude = parameters["A"]
     if model == "Exponential":
-        return amplitude * np.exp(parameters["k"] * (x - x0))
+        return np.asarray(amplitude * np.exp(parameters["k"] * (x - x0)), dtype=float)
 
     t = (x - parameters["mu"]) / parameters["sigma"]
     core = np.exp(-0.5 * t**2)
     if model == "Gaussian":
-        return amplitude * core
+        return np.asarray(amplitude * core, dtype=float)
     if model == "Crystal Ball":
         alpha, n = parameters["alpha"], parameters["n"]
         d = n / alpha
         tail = np.exp(-(alpha**2) / 2) * (d / (d - alpha - np.minimum(t, -alpha))) ** n
-        return amplitude * np.where(t < -alpha, tail, core)
+        return np.asarray(amplitude * np.where(t < -alpha, tail, core), dtype=float)
     if model == "Double-sided Crystal Ball":
         al, nl = parameters["alpha_L"], parameters["n_L"]
         ar, nr = parameters["alpha_R"], parameters["n_R"]
         dl, dr = nl / al, nr / ar
         left = np.exp(-(al**2) / 2) * (dl / (dl - al - np.minimum(t, -al))) ** nl
         right = np.exp(-(ar**2) / 2) * (dr / (dr - ar + np.maximum(t, ar))) ** nr
-        return amplitude * np.where(t < -al, left, np.where(t > ar, right, core))
+        return np.asarray(
+            amplitude * np.where(t < -al, left, np.where(t > ar, right, core)), dtype=float
+        )
     raise ValueError(f"Unsupported fit model: {model}")
 
 
@@ -238,7 +240,7 @@ def model_bin_integrals(
             parameters["alpha_R"],
             parameters["n_R"],
         )
-    return amplitude * sigma * areas
+    return np.asarray(amplitude * sigma * areas, dtype=float)
 
 
 def _initial_guess(
