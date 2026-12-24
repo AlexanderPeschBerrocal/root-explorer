@@ -92,7 +92,7 @@ message instead of blocking the application; the limit is
 `root://` sources.
 `root://` (XRootD) access additionally requires the optional `fsspec-xrootd`
 backend and the XRootD Python bindings in the **server's Python environment**:
-install them with `python -m pip install "root-explorer[xrootd]"` (or `-e
+install both with `python -m pip install "fsspec-xrootd>=0.5.0"` (or `-e
 ".[xrootd]"` in a source checkout); the bindings may need to be compiled. They are
 not included in the Docker image. Without the backend, opening a `root://` source
 shows an error naming what to install; alternatively, download the file

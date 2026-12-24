@@ -34,7 +34,7 @@ uv run --no-sync python -m sphinx -n -W --keep-going -b html docs/source docs/_b
 ```
 
 The standard application environment does not install the optional XRootD
-backend. Users needing it can install `pip install "root-explorer[xrootd]"`;
+backend. Users needing it can run `python -m pip install "fsspec-xrootd>=0.5.0"`;
 in an editable checkout use `uv sync --locked --extra xrootd`. XRootD may
 require additional native libraries.
 
