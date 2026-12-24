@@ -15,8 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # minimum: the requires-python floor; shipped: .python-version, the
-        # interpreter in the Docker image.
+        # minimum: the requires-python floor; shipped: the Python
+        # release of the Docker base image, read from the Dockerfile.
         python: [minimum, shipped]
 
     steps:
@@ -39,7 +39,10 @@ jobs:
               assert match, f"requires-python needs an explicit x.y.z floor: {spec}"
               version = match.group(1)
           else:
-              version = Path(".python-version").read_text().strip()
+              dockerfile = Path("Dockerfile").read_text()
+              match = re.search(r"^FROM python:(\d+\.\d+\.\d+)-", dockerfile, re.M)
+              assert match, "The Dockerfile needs a base image python:x.y.z-..."
+              version = match.group(1)
           print(f"UV_PYTHON={version}")
           PY
 

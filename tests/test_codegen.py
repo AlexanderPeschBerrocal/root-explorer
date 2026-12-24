@@ -1290,7 +1290,6 @@ def test_exports_are_identical_across_app_restarts() -> None:
 
 
 def test_generated_scripts_have_no_undefined_names(tmp_path) -> None:
-    pytest.importorskip("ruff")
     for name, source in _exportable_plot_sources().items():
         (tmp_path / f"{name}.py").write_text(source, encoding="utf-8")
     result = subprocess.run(

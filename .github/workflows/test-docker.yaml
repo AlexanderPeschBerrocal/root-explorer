@@ -76,13 +76,30 @@ jobs:
           echo "pyproject.toml: ${expected}, container: ${actual}"
           test "${expected}" = "${actual}"
 
-      - name: Check container Python matches the CI interpreter
-        # CI installs the interpreter named in .python-version; it must be the
-        # one shipped in the image, so base-image updates must also update it.
+      - name: Check the app runs without an exception
+        # The health endpoint answers "ok" even when the app script crashes, so
+        # run the script inside the container and look for a reported exception.
         run: |
-          expected=$(cat .python-version)
+          docker exec -i root-explorer-ci python - <<'PY'
+          import sys
+
+          from streamlit.testing.v1 import AppTest
+
+          app = AppTest.from_file("/app/streamlit_app.py", default_timeout=60).run()
+          if app.exception:
+              sys.exit("The app raised:\n" + "\n".join(error.message for error in app.exception))
+          if not app.title:
+              sys.exit("The app rendered no title")
+          print(f"The app rendered: {app.title[0].value}")
+          PY
+
+      - name: Check container Python matches the tested interpreter
+        # The test workflow reads the same Dockerfile line, so the image must
+        # really run the release that its base image tag names.
+        run: |
+          expected=$(sed -nE 's/^FROM python:([0-9]+\.[0-9]+\.[0-9]+)-.*/\1/p' Dockerfile)
           actual=$(docker exec root-explorer-ci python -c "import platform; print(platform.python_version())")
-          echo ".python-version: ${expected}, container: ${actual}"
+          echo "Dockerfile: ${expected}, container: ${actual}"
           test "${expected}" = "${actual}"
 
       - name: Install uv

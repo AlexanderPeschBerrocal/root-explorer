@@ -1493,6 +1493,7 @@ test = [
     { name = "hypothesis" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "ruff" },
 ]
 typing = [
     { name = "mypy" },
@@ -1551,6 +1552,7 @@ test = [
     { name = "hypothesis" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-cov" },
+    { name = "ruff", specifier = "==0.16.5" },
 ]
 typing = [
     { name = "mypy", specifier = ">=1.11" },

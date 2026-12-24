@@ -2,7 +2,7 @@
 
 ROOT Explorer uses [uv](https://docs.astral.sh/uv/) for reproducible development.
 Python 3.12 (3.12.4 or later) is the supported interpreter; CI tests both that
-floor and the `.python-version` release shipped in Docker. The committed
+floor and the release shipped in the Docker image. The committed
 `uv.lock` is the source of resolved dependencies for CI and Docker, while
 `pyproject.toml` maintains broad compatibility requirements for ordinary
 installations.
@@ -57,9 +57,11 @@ version pinned in `build-constraint-dependencies` under `[tool.uv]`, which
 `uv.lock` records. Dependabot does not update this pin; raise it
 deliberately, run `uv lock`, and commit both files.
 
-`.python-version` pins the exact interpreter that uv uses locally and in CI.
-It must match the Python version of the Docker base image, which the Docker
-workflow checks; update both together when the base image changes.
+The `FROM` line of the `Dockerfile` is the only place that sets the exact
+Python release. The test workflow reads it and runs the suite on that release,
+and the Docker workflow checks that the image runs it, so a Dependabot update
+of the base image needs no other change. `.python-version` only selects Python
+3.12 for local environments and the other CI jobs.
 
 The uv used by CI, Docker and Read the Docs is set only by the `uv==` pin in
 the `uv` dependency group, which `uv.lock` records with the hashes of its
