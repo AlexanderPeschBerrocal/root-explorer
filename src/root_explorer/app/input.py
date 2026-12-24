@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
 
 import streamlit as st
 
@@ -27,7 +28,7 @@ from ..io.source import (
 from ..models import RootObjectInfo
 from .ranking import clear_ranking
 from .results import discard_plot_result, local_absolute_path, store_uploaded_file
-from .state import DataContext, EventDataStatus, RootFileContext
+from .state import DataContext, RootFileContext
 
 
 def render_data_input() -> RootFileContext:
@@ -101,12 +102,7 @@ def render_data_input() -> RootFileContext:
             "No TTrees or RNTuples containing event data were found. "
             "The ROOT object browser remains available."
         )
-        return RootFileContext(
-            root_path=root_path,
-            catalogue=catalogue,
-            data=None,
-            event_data_status="no_event_containers",
-        )
+        return RootFileContext(root_path=root_path, catalogue=catalogue, data=None)
 
     available_containers = [info.path for info in available_container_infos]
     event_container_name = st.selectbox("Event container", available_containers, index=0)
@@ -163,18 +159,18 @@ def render_data_input() -> RootFileContext:
 def _without_event_data(
     root_path: str,
     catalogue: tuple[RootObjectInfo, ...],
-    status: EventDataStatus,
+    reason: Literal["empty_container", "unreadable_container", "invalid_entry_range"],
     container_kind: str,
     error: Exception | None = None,
 ) -> RootFileContext:
     """Report an unusable event container while keeping the rest of the file available."""
 
-    if status == "invalid_entry_range":
+    if reason == "invalid_entry_range":
         st.warning(
             "entry stop must be larger than entry start. "
             "You can still browse the other ROOT objects in this file."
         )
-    elif status == "empty_container":
+    elif reason == "empty_container":
         st.warning(
             f"The selected {container_kind} has no entries to plot or inspect. "
             "You can still browse the other ROOT objects in this file."
@@ -185,9 +181,7 @@ def _without_event_data(
             f"{read_error_reason(error) if error is not None else 'unknown error'}. "
             "You can still browse the other ROOT objects in this file."
         )
-    return RootFileContext(
-        root_path=root_path, catalogue=catalogue, data=None, event_data_status=status
-    )
+    return RootFileContext(root_path=root_path, catalogue=catalogue, data=None)
 
 
 def clear_data_results() -> None:

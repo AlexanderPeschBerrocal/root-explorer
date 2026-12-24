@@ -9,7 +9,6 @@ from typing import Any
 import matplotlib.pyplot as plt
 import numpy as np
 
-from ..io.graphs import read_graph
 from ..models import GraphData
 from .plots import (
     InvalidAxisScaleError,
@@ -120,8 +119,3 @@ def render_graph_data(graph: GraphData, style: dict[str, Any], labels: dict[str,
     except Exception:
         plt.close(fig)
         raise
-
-
-def render_graph_plot(spec: GraphPlotSpec) -> Any:
-    """Load and render the selected graph using the canonical graph renderer."""
-    return render_graph_data(read_graph(spec.root_path, spec.object_path), spec.style, spec.labels)

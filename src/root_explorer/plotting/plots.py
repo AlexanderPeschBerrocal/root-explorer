@@ -485,6 +485,28 @@ def select_plot_values(
     return apply_range_cuts(filtered[: len(arrays)], filtered_cuts), excluded
 
 
+def unpack_plot_arrays(
+    arrays: list[np.ndarray],
+    *,
+    has_y: bool,
+    has_z: bool = False,
+    has_weights: bool,
+    has_color: bool,
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
+    """Name the arrays of a plot, which are ordered x, y, z, weights, colour."""
+    index = 0
+    x = arrays[index]
+    index += 1
+    y = arrays[index] if has_y else None
+    index += int(has_y)
+    z = arrays[index] if has_z else None
+    index += int(has_z)
+    weights = arrays[index] if has_weights else None
+    index += int(has_weights)
+    color = arrays[index] if has_color else None
+    return x, y, z, weights, color
+
+
 def _scatter_color_limits(style: dict[str, Any]) -> tuple[float | None, float | None]:
     """Parse and validate explicit scatter colour limits."""
 

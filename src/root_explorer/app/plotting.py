@@ -54,6 +54,7 @@ from ..plotting.plots import (
     downsample_arrays,
     scatter_color_scale_linear,
     select_plot_values,
+    unpack_plot_arrays,
     validate_plot_labels,
 )
 from .controls import (
@@ -688,7 +689,7 @@ def _build_3d_plot_result(request: PlotRequest) -> dict[str, Any]:
         )
         cuts.append((values, bounds[0], bounds[1]))
     arrays, excluded_count = select_plot_values(arrays, cuts)
-    x, y, z, weights, color = _unpack_arrays(
+    x, y, z, weights, color = unpack_plot_arrays(
         arrays,
         has_y=request.y_spec is not None,
         has_z=request.z_spec is not None,
@@ -788,22 +789,6 @@ def _evaluate_optional(
     arrays.append(values)
     labels.append(label)
     return values, label
-
-
-def _unpack_arrays(
-    arrays: list[np.ndarray], *, has_y: bool, has_z: bool, has_weights: bool, has_color: bool
-) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray | None, np.ndarray | None]:
-    index = 0
-    x = arrays[index]
-    index += 1
-    y = arrays[index] if has_y else None
-    index += int(has_y)
-    z = arrays[index] if has_z else None
-    index += int(has_z)
-    weights = arrays[index] if has_weights else None
-    index += int(has_weights)
-    color = arrays[index] if has_color else None
-    return x, y, z, weights, color
 
 
 def _downsample_scatter(
