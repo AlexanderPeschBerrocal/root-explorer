@@ -130,8 +130,6 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=publish-${{ matrix.suffix }}
-          cache-to: type=gha,mode=max,scope=publish-${{ matrix.suffix }}
           outputs: type=image,name=${{ steps.image.outputs.name }},push-by-digest=true,name-canonical=true,push=true
 
       - name: Export image digest
@@ -172,6 +170,25 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check whether this is the newest release
+        # Re-running an older release must not move `stable` back to it.
+        id: newest
+        shell: bash
+        run: |
+          newest="$(
+            git ls-remote --tags --refs "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+              | sed -nE 's#^.*refs/tags/(v[1-9][0-9]{3}\.([1-9]|1[0-2])\.[0-9]+)$#\1#p' \
+              | sort -V \
+              | tail -n 1
+          )"
+          test -n "${newest}"
+          if [[ "${GITHUB_REF_NAME}" == "${newest}" ]]; then
+            echo "stable=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "stable=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::${newest} is newer than ${GITHUB_REF_NAME}, so stable is not moved."
+          fi
+
       - name: Extract Docker metadata
         id: meta
         uses: docker/metadata-action@v6
@@ -179,7 +196,7 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=${{ github.ref_name }}
-            type=raw,value=stable
+            type=raw,value=stable,enable=${{ steps.newest.outputs.stable }}
 
       - name: Create multi-platform image
         shell: bash

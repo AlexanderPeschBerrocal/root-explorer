@@ -42,8 +42,7 @@ To publish a successful screenshot run **without downloading the ZIP locally**,
 use the separate **Publish reviewed documentation screenshots** workflow in
 GitHub Actions: choose *Run workflow*, enter the numeric run ID from the
 successful **Documentation screenshots** job, and enter the existing review
-branch for that run. Replace the form's historical `docs/74-readthedocs` default
-with your current review branch. The workflow verifies the run's origin,
+branch for that run. The workflow verifies the run's origin,
 success status, matching branch and ten images, then commits both sets of
 PNGs *and* updates the Sphinx/MyST image references to use Furo's `only-light`
 and `only-dark` classes atomically on the review branch. It never publishes

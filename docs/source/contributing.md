@@ -105,7 +105,8 @@ creates one release commit and an annotated tag.
   that the tag matches `pyproject.toml`, that `uv.lock` is up to date and that
   the commit is on `main`; builds the `linux/amd64` and `linux/arm64` images;
   pushes `ghcr.io/alexanderpeschberrocal/root-explorer:vYYYY.M.N`; moves the
-  `stable` tag to it; and creates a GitHub Release with generated notes.
+  `stable` tag to it, unless a newer release tag exists; and creates a GitHub
+  Release with generated notes.
 
 ### Publishing with the Release button
 
