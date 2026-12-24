@@ -256,3 +256,18 @@ def test_fit_range_bounds_on_bin_centres_include_those_bins():
     assert outcome.success, outcome.message
     assert outcome.bins_used == 6  # centres 2.5, 3.5, ..., 7.5
     assert outcome.fit_range == (2.0, 8.0)
+
+
+@pytest.mark.parametrize("bounds", [(None, 45.0), (55.0, None)], ids=["upper", "lower"])
+def test_fit_stopping_at_a_limit_keeps_its_uncertainties(bounds):
+    edges = np.linspace(0.0, 100.0, 51)
+    values = model_bin_integrals("Gaussian", edges, {"A": 1000.0, "mu": 50.0, "sigma": 8.0}, x0=0.0)
+    limit = next(bound for bound in bounds if bound is not None)
+
+    result = fit_histogram_1d(
+        _histogram(edges, values), FitConfig("Gaussian", bounds={"mu": bounds})
+    )
+
+    assert result.success
+    assert result.parameters["mu"] == pytest.approx(limit)
+    assert all(error is not None and error > 0 for error in result.uncertainties.values())

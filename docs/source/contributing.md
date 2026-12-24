@@ -24,7 +24,7 @@ To reproduce individual CI jobs without installing all development tools:
 
 ```bash
 uv sync --locked --no-default-groups --group test
-MPLBACKEND=Agg uv run --no-sync pytest -q --cov=root_explorer --cov-report=term-missing
+MPLBACKEND=Agg uv run --no-sync pytest -q -n auto --cov=root_explorer --cov-report=term-missing
 
 uv sync --locked --no-default-groups --group typing
 uv run --no-sync mypy

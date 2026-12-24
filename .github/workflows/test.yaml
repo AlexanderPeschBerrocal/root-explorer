@@ -61,4 +61,4 @@ jobs:
           test "${UV_PYTHON}" = "${actual}"
 
       - name: Run test suite
-        run: MPLBACKEND=Agg uv run --no-sync pytest -q --cov=root_explorer --cov-report=term-missing
+        run: MPLBACKEND=Agg uv run --no-sync pytest -q -n auto --cov=root_explorer --cov-report=term-missing
