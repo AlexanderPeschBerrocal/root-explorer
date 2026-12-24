@@ -351,7 +351,7 @@ def test_out_of_range_event_read_has_context(root_path):
         (
             "root://eos.example.org//store/data.root",
             "fsspec_xrootd",
-            "pip install 'root-explorer[xrootd]'",
+            "pip install 'fsspec-xrootd>=0.5.0'",
         ),
     ],
 )

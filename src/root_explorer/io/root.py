@@ -173,7 +173,7 @@ def remote_backend_message(path: str) -> str | None:
         return (
             f"Reading root:// (XRootD) sources such as `{path}` requires the optional "
             "Python packages fsspec-xrootd and xrootd. "
-            "Install them with `pip install 'root-explorer[xrootd]'`."
+            "Install both with `pip install 'fsspec-xrootd>=0.5.0'`."
         )
     return None
 
