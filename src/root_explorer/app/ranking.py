@@ -34,16 +34,19 @@ def render_event_selection(context: DataContext) -> int:
     """Render event index and ranking controls, returning the selected event."""
 
     st.subheader("Event inspection", anchor=False)
+    # The input owns the ``event_index`` state through its key, so a jump from the
+    # ranking and a changed entry range must be applied before it is created.
+    if "event_index_jump" in st.session_state:
+        st.session_state["event_index"] = st.session_state.pop("event_index_jump")
     if not context.entry_start <= st.session_state.get("event_index", -1) < context.entry_stop:
         st.session_state["event_index"] = context.entry_start
     event_index = st.number_input(
         "event index",
         min_value=context.entry_start,
         max_value=context.entry_stop - 1,
-        value=int(st.session_state["event_index"]),
         step=1,
+        key="event_index",
     )
-    st.session_state["event_index"] = int(event_index)
 
     with st.expander("Rank events", expanded=True):
         option_labels = (
@@ -143,6 +146,6 @@ def render_event_selection(context: DataContext) -> int:
                     "jump to event", ranked_events, format_func=lambda event: f"event {event}"
                 )
                 if st.button("Use selected event"):
-                    st.session_state["event_index"] = int(selected)
+                    st.session_state["event_index_jump"] = int(selected)
                     st.rerun()
-    return int(st.session_state["event_index"])
+    return int(event_index)
