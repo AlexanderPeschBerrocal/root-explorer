@@ -9,16 +9,20 @@ import types
 
 import hist
 import numpy as np
+import pytest
 import uproot
 from matplotlib.colors import to_rgba
 from uproot.writing.identify import to_TAxis, to_TProfile, to_TProfile2D
 
-from root_explorer.io.histograms import read_histogram
+from root_explorer.analysis.fitting import FitConfig
+from root_explorer.io.histograms import UnsupportedHistogramError, read_histogram
 from root_explorer.plotting.histogram_codegen import generate_histogram_plot_code
 from root_explorer.plotting.histograms import (
     HistogramPlotSpec,
+    fit_persisted_histogram,
     histogram_errors,
     render_histogram_data,
+    visible_profile_occupancy,
 )
 
 
@@ -335,3 +339,80 @@ def test_persisted_2d_histogram_colour_settings_and_export(tmp_path) -> None:
         assert exported.axes[1].get_ylabel() == "stored entries"
     finally:
         plt.close(exported)
+
+
+def _profile_with_mode(path, mode, *, two_dimensional=False):
+    """Bins: 100 values alternating 0 and 2, four values of 3, weighted, empty."""
+    entries = np.array([100.0, 4.0, 3.0, 0.0])
+    sum_w2 = np.array([100.0, 4.0, 5.0, 0.0])
+    sums = np.array([100.0, 12.0, 6.0, 0.0])
+    squares = np.array([200.0, 36.0, 18.0, 0.0])
+    axis = {"fNbins": 4, "fXmin": 0.0, "fXmax": 4.0}
+
+    def with_flow(values):
+        if not two_dimensional:
+            return np.concatenate(([0.0], values, [0.0]))
+        full = np.zeros((3, 6))
+        full[1, 1:5] = values
+        return full.ravel()
+
+    moments = ["fTsumw", "fTsumw2", "fTsumwx", "fTsumwx2", "fTsumwy", "fTsumwy2"]
+    arguments = {
+        "fName": "profile",
+        "fTitle": "",
+        "data": with_flow(sums),
+        "fEntries": 107.0,
+        "fSumw2": with_flow(squares),
+        "fBinEntries": with_flow(entries),
+        "fBinSumw2": with_flow(sum_w2),
+        "fErrorMode": mode,
+        "fXaxis": to_TAxis(fName="xaxis", fTitle="", **axis),
+    }
+    if two_dimensional:
+        moments += ["fTsumwxy", "fTsumwz", "fTsumwz2"]
+        arguments["fYaxis"] = to_TAxis(fName="yaxis", fTitle="", fNbins=1, fXmin=0.0, fXmax=1.0)
+    build = to_TProfile2D if two_dimensional else to_TProfile
+    with uproot.recreate(path) as root_file:
+        root_file["profile"] = build(**arguments, **dict.fromkeys(moments, 1.0))
+    return str(path)
+
+
+@pytest.mark.parametrize("two_dimensional", [False, True])
+@pytest.mark.parametrize(
+    ("mode", "expected", "description"),
+    [
+        # The weighted bin has sum(w) = 3, sum(w^2) = 5, mean 2 and spread sqrt(2).
+        (0, [0.1, 0, np.sqrt(2 / (9 / 5)), 0], "standard error on the mean"),
+        (1, [1, 0, np.sqrt(2), 0], "spread"),
+        (2, [0.1, 1 / np.sqrt(48), np.sqrt(2 / (9 / 5)), 0], "integer"),
+        (3, [0.1, 0.5, 1 / np.sqrt(3), 0], "1/√(sum of weights)"),
+    ],
+)
+def test_profile_errors_follow_the_stored_mode(
+    tmp_path, mode, expected, description, two_dimensional
+):
+    path = _profile_with_mode(tmp_path / "p.root", mode, two_dimensional=two_dimensional)
+    data = read_histogram(path, "profile")
+    np.testing.assert_allclose(np.ravel(histogram_errors(data)), expected, atol=1e-12)
+    np.testing.assert_allclose(np.ravel(data.histogram.values()), [1, 3, 2, 0])
+    assert np.ravel(visible_profile_occupancy(data)).tolist() == [True, True, True, False]
+    assert description in data.error_description
+
+
+def test_an_unknown_profile_error_mode_is_refused(tmp_path):
+    path = _profile_with_mode(tmp_path / "p.root", 7)
+    with pytest.raises(UnsupportedHistogramError, match="Unknown profile error mode 7"):
+        read_histogram(path, "profile")
+
+
+def test_negative_bins_without_sumw2_keep_their_error(tmp_path):
+    path = tmp_path / "negative.root"
+    contents = np.array([4.0, -9.0, 16.0, 25.0, 9.0, 0.0])
+    with uproot.recreate(path) as root_file:
+        root_file["plain"] = (contents, np.arange(7.0))
+    data = read_histogram(str(path), "plain")
+    np.testing.assert_allclose(histogram_errors(data), [2, 3, 4, 5, 3, 0])
+    result = fit_persisted_histogram(
+        data, FitConfig("Custom expression", expression="a*x + b", use_variances=True)
+    )
+    assert (result.bins_used, result.bins_excluded) == (5, 1)

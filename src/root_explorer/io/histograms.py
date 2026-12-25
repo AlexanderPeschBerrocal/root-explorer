@@ -15,13 +15,22 @@ class UnsupportedHistogramError(ValueError):
     """The selected ROOT object cannot be displayed as a 1D or 2D histogram."""
 
 
+# ROOT's TProfile::fErrorMode: Uproot's name for it and the meaning of the errors.
+PROFILE_ERROR_MODES = {
+    0: ("", "standard error on the mean"),
+    1: ("s", "spread (standard deviation) of the values, ROOT option s"),
+    2: ("i", "error on the mean for integer values, ROOT option i"),
+    3: ("g", "1/√(sum of weights), for combining measurements with weights 1/σ², ROOT option g"),
+}
+
+
 @dataclass(frozen=True)
 class PersistedHistogram:
     """A canonical histogram with ROOT-specific display metadata.
 
     `histogram` contains all bins, including flow bins. `profile_variances`
-    contains visible *variances on the mean* for profiles, as calculated by
-    Uproot/ROOT; they must not be interpreted as Poisson count variances.
+    contains the visible squared errors of profiles in the stored ROOT error mode,
+    which `error_description` names; they are not Poisson count variances.
     `profile_entries` stores ROOT's effective number of entries, including
     flow bins. It distinguishes an empty profile bin from a measured mean of
     zero, which have identical numerical histogram values.
@@ -36,6 +45,7 @@ class PersistedHistogram:
     colorbar_label: str
     profile_variances: np.ndarray | None = None
     profile_entries: np.ndarray | None = None
+    error_description: str = ""
 
     @property
     def is_profile(self) -> bool:
@@ -51,11 +61,19 @@ def _axis_title(obj: Any, member: str, fallback: str) -> str:
     return title or fallback
 
 
+def _profile_error_mode(obj: Any) -> tuple[str, str]:
+    """Return how ROOT calculates the errors of this profile."""
+    mode = int(obj.member("fErrorMode"))
+    if mode not in PROFILE_ERROR_MODES:
+        raise UnsupportedHistogramError(f"Unknown profile error mode {mode}.")
+    return PROFILE_ERROR_MODES[mode]
+
+
 def _profile2d_fallback(obj: Any) -> hist.Hist:
     """Adapt a ROOT TProfile2D while Uproot's to_boost is unimplemented.
 
-    This preserves the bin means and their ROOT-standard uncertainty on the
-    mean, including flow bins. The Weight storage is used *only* to store these
+    This preserves the bin means and their errors in the stored ROOT error mode,
+    including flow bins. The Weight storage is used *only* to store these
     two arrays; it does not imply that profile means are sums of weights.
     """
     axes = [
@@ -71,7 +89,9 @@ def _profile2d_fallback(obj: Any) -> hist.Hist:
     result = hist.Hist(*axes, storage=hist.storage.Weight())
     view = result.view(flow=True)
     view.value[...] = np.asarray(obj.values(flow=True), dtype=float)
-    view.variance[...] = np.asarray(obj.variances(flow=True), dtype=float)
+    view.variance[...] = np.asarray(
+        obj.variances(flow=True, error_mode=_profile_error_mode(obj)[0]), dtype=float
+    )
     return result
 
 
@@ -109,10 +129,14 @@ def histogram_from_object(obj: Any) -> PersistedHistogram:
 
     profile_variances = None
     profile_entries = None
+    error_description = ""
     if kind == "MEAN":
         # Effective entries provide occupancy independently of the bin mean:
         # a populated bin with mean zero must remain visible.
-        profile_variances = np.asarray(obj.variances(flow=False), dtype=float).copy()
+        error_mode, error_description = _profile_error_mode(obj)
+        profile_variances = np.asarray(
+            obj.variances(flow=False, error_mode=error_mode), dtype=float
+        ).copy()
         profile_entries = np.asarray(obj.counts(flow=True), dtype=float).copy()
         if profile_entries.shape != np.asarray(histogram.values(flow=True)).shape:
             raise UnsupportedHistogramError(
@@ -135,6 +159,7 @@ def histogram_from_object(obj: Any) -> PersistedHistogram:
         colorbar_label=z_label or ("Mean" if kind == "MEAN" else "Bin content"),
         profile_variances=profile_variances,
         profile_entries=profile_entries,
+        error_description=error_description,
     )
 
 

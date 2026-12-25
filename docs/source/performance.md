@@ -61,7 +61,6 @@ lists all open bugs.
 | Situation | Effect | Workaround / tracking |
 | --- | --- | --- |
 | GDML uses expressions, unsupported solids or placement constructs | Geometry may be simplified or omitted; parser warnings identify supported checks but do not establish complete fidelity | Check the [GDML support table](user-guide/geometry.md#supported-gdml-subset) and compare with a trusted viewer. [#116](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/116) |
-| A stored `TProfile` or `TProfile2D` uses a non-default error mode (`s`, `i` or `g`) | Error bars always show the error on the mean, so they differ from those in ROOT | Compare the errors with ROOT. [#165](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/165) |
 | A stored histogram has text bin labels, for example a cutflow | Numeric ticks replace the labels, and fits against the bin number are still offered; a histogram with labels on only some bins may fail to open | Read the labels in ROOT or uproot, and do not fit such histograms. [#167](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/167) |
 
 ## Local and hosted constraints

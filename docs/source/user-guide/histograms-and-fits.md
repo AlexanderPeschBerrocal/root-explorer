@@ -185,7 +185,7 @@ estimates.
 
 For a stored `TH1*` object, the fit uses the same per-bin errors as the drawn
 error bars: its stored `sum(w²)`, or for a histogram saved without `Sumw2`,
-ROOT's default errors $\sqrt{N}$ of the bin contents. The fit result then names
+ROOT's default errors $\sqrt{|N|}$ of the bin contents. The fit result then names
 the objective *with √N errors* and notes the assumption: $\sqrt{N}$ is only a
 meaningful uncertainty if the bins hold unweighted counts, not, for example,
 efficiencies, ratios or normalised shapes, and it is a poor approximation for
