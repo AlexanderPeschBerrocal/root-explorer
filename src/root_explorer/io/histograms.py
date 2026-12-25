@@ -20,7 +20,7 @@ PROFILE_ERROR_MODES = {
     0: ("", "standard error on the mean"),
     1: ("s", "spread (standard deviation) of the values, ROOT option s"),
     2: ("i", "error on the mean for integer values, ROOT option i"),
-    3: ("g", "error on the mean for values of unit spread, ROOT option g"),
+    3: ("g", "1/√(sum of weights), for combining measurements with weights 1/σ², ROOT option g"),
 }
 
 

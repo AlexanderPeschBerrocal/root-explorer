@@ -385,7 +385,7 @@ def _profile_with_mode(path, mode, *, two_dimensional=False):
         (0, [0.1, 0, np.sqrt(2 / (9 / 5)), 0], "standard error on the mean"),
         (1, [1, 0, np.sqrt(2), 0], "spread"),
         (2, [0.1, 1 / np.sqrt(48), np.sqrt(2 / (9 / 5)), 0], "integer"),
-        (3, [0.1, 0.5, 1 / np.sqrt(3), 0], "unit spread"),
+        (3, [0.1, 0.5, 1 / np.sqrt(3), 0], "1/√(sum of weights)"),
     ],
 )
 def test_profile_errors_follow_the_stored_mode(
