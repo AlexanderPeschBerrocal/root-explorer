@@ -14,6 +14,7 @@ import awkward as ak
 import numpy as np
 import streamlit as st
 import uproot
+from uproot.deserialization import DeserializationError
 
 from ..config import REMOTE_TIMEOUT_SECONDS
 from ..models import FieldInfo, FieldStructure, RootObjectInfo, RootObjectKind
@@ -244,7 +245,9 @@ def read_error_reason(error: BaseException) -> str:
     """Return a short, never empty, user-facing reason for a failed read.
 
     Timeouts, servers without byte-range support and truncated files get an
-    explanation with a remedy; any other error is reduced to the first line of its
+    explanation with a remedy. Uproot's ``DeserializationError`` is reported as damaged
+    or unsupported data, with the detail from its ``message``: its full text starts with
+    "while reading" and contains the path. Any other error is reduced to the first line of its
     message (continued onto the next line when it ends with a comma, as Uproot's
     multi-line messages do), or its type name when the message is empty (as for
     fsspec's timeout error).
@@ -273,6 +276,11 @@ def read_error_reason(error: BaseException) -> str:
                 f"{expected:,} bytes but received {received:,}. Check that the file was "
                 "written and copied completely."
             )
+    if isinstance(error, DeserializationError):
+        reason = "The stored data is damaged or has an unsupported format"
+        # Some messages continue with an empty line, further details and the file path.
+        detail = re.split(r"\n\s*\n|\n\s*in file ", str(error.message or "").strip())[0]
+        return f"{reason}: {' '.join(detail.split())}" if detail.strip() else f"{reason}."
     lines = [line.strip() for line in str(error).strip().splitlines() if line.strip()]
     if not lines:
         return type(error).__name__

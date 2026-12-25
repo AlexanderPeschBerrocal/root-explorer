@@ -27,6 +27,21 @@ def test_help_tab_starts_with_documentation_link(root_path) -> None:
     assert "[full documentation](https://root-explorer.readthedocs.io/)" in first
 
 
+def test_branches_and_fields_are_pluralised_in_the_collections_table_and_help(
+    root_path, rntuple_path
+) -> None:
+    for path, plural in ((root_path, "branches"), (rntuple_path, "fields")):
+        at = _load_root_file(make_app_test(), path)
+        tables = [list(table.value.columns) for table in at.dataframe]
+        assert ["collection", plural, f"example {plural}"] in tables
+        help_tab = next(tab for tab in at.tabs if tab.label == "Help")
+        text = "\n".join(markdown.value for markdown in help_tab.markdown)
+        assert f"Besides direct {plural}," in text
+        assert f"weight {plural} are also" in text
+        assert f"many cached {plural}," in text
+        assert "branchs" not in text
+
+
 def test_plotter_reports_invalid_math_labels_and_renders_valid_ones(root_path) -> None:
     at = _load_root_file(make_app_test(), root_path)
     at.text_input(key="plot_custom_x").input(r"$\pt$").run()

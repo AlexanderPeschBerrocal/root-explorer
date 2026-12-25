@@ -10,11 +10,14 @@ import pytest
 import uproot
 from conftest import _generate_test_root
 from streamlit.testing.v1 import AppTest
+from uproot.deserialization import DeserializationError
 
 from root_explorer.analysis.arrays import EmptySelectionError, require_values
 from root_explorer.io.root import (
     FieldReadError,
+    ObjectReadError,
     get_root_catalogue,
+    object_read_errors,
     read_error_reason,
     read_field_uncached,
 )
@@ -75,6 +78,51 @@ def test_truncated_file_message_in_the_app(tmp_path) -> None:
 )
 def test_reasons_keep_a_comma_continued_line(message, reason) -> None:
     assert read_error_reason(ValueError(message)) == reason
+
+
+# --- Damaged stored objects ---------------------------------------------------------------
+
+DAMAGED = "The stored data is damaged or has an unsupported format"
+
+
+def test_damaged_histogram_names_a_reason_without_the_server_path(tmp_path) -> None:
+    path = tmp_path / "damaged.root"
+    with uproot.recreate(path, compression=None) as file:
+        file["h"] = np.histogram([0.5, 1.5, 1.5], bins=[0.0, 1.0, 2.0])
+    with uproot.open(path) as file:
+        key = file.key("h")
+        start = key.fSeekKey + key.fKeylen
+    content = bytearray(path.read_bytes())
+    content[start + 3] ^= 1  # The stored length of the object.
+    path.write_bytes(content)
+
+    with (
+        pytest.raises(ObjectReadError) as error,
+        object_read_errors(str(path), "h", "histogram"),
+        uproot.open(path) as file,
+    ):
+        file["h"]
+    assert isinstance(error.value.__cause__, DeserializationError)
+    message = str(error.value)
+    assert message.startswith(
+        f"Could not read histogram `h` in `damaged.root`: {DAMAGED}: expected "
+    )
+    assert "while reading" not in message
+    assert str(tmp_path) not in message
+
+
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        ("bytes 1:9\noutside range 0:5", f"{DAMAGED}: bytes 1:9 outside range 0:5"),
+        ("bad tag\n\n    Known: \n\nin file /data/x.root", f"{DAMAGED}: bad tag"),
+        ("not supported\nin file /data/x.root", f"{DAMAGED}: not supported"),
+        ("", f"{DAMAGED}."),
+    ],
+)
+def test_deserialization_reasons_use_the_message_without_the_path(message, reason) -> None:
+    error = DeserializationError(message, None, None, {}, "/data/x.root")
+    assert read_error_reason(error) == reason
 
 
 # --- Empty selections ---------------------------------------------------------------------

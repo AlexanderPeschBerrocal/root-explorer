@@ -440,7 +440,7 @@ def _show_correlation_result(result: CorrelationResult) -> None:
     render_dataframe(dataframe)
 
 
-def collection_summary(field_info: list[FieldInfo], *, item_name: str = "field") -> pd.DataFrame:
+def collection_summary(field_info: list[FieldInfo], *, item_plural: str = "fields") -> pd.DataFrame:
     rows = []
     by_collection: dict[str, list[FieldInfo]] = {}
     for field in field_info:
@@ -452,8 +452,8 @@ def collection_summary(field_info: list[FieldInfo], *, item_name: str = "field")
         rows.append(
             {
                 "collection": collection,
-                f"{item_name}s": len(items),
-                f"example {item_name}s": fields,
+                item_plural: len(items),
+                f"example {item_plural}": fields,
             }
         )
     return pd.DataFrame(rows)
