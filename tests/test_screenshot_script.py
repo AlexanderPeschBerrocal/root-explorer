@@ -16,7 +16,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "docs" / "scripts"
 def screenshot_script(monkeypatch) -> ModuleType:
     # Playwright is an optional extra; argument parsing does not need it.
     sync_api = ModuleType("playwright.sync_api")
-    for name in ("Locator", "Page", "expect", "sync_playwright"):
+    for name in ("Locator", "Page", "TimeoutError", "expect", "sync_playwright"):
         setattr(sync_api, name, object)
     monkeypatch.setitem(sys.modules, "playwright", ModuleType("playwright"))
     monkeypatch.setitem(sys.modules, "playwright.sync_api", sync_api)
