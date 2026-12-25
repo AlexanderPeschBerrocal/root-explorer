@@ -449,8 +449,8 @@ def _exclusion_note(request: PlotRequest, excluded_count: int) -> str | None:
         if spec is not None
     ):
         note += (
-            " This count can include the objects of events whose collection is empty or "
-            "too short for a colour or cut reduction (nth, mean, max or min)."
+            " This count can include the objects of events whose collection is empty, "
+            "has only missing values or is too short for a colour or cut reduction (nth, mean, max or min)."
         )
     return note
 

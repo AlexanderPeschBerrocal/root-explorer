@@ -281,3 +281,14 @@ def test_weighted_quantiles_match_exact_arithmetic() -> None:
 def test_small_weights_are_not_taken_for_rounding() -> None:
     weights = np.array([0.5, 1e-13, 0.5])
     assert calculate_quantile_result(np.arange(3), 50.0, weights).value == 1.0
+
+
+@pytest.mark.parametrize("sum_type", [np.longdouble, np.float64])
+def test_weighted_quantile_reaches_ties_in_large_samples(monkeypatch, sum_type) -> None:
+    # Extended precision does not exist on every platform, for example on Windows.
+    monkeypatch.setattr(np, "longdouble", sum_type)
+    rng = np.random.default_rng(263)
+    for _ in range(20):
+        half = rng.choice(rng.integers(1, 12, 3), 5000) / 10
+        values = np.repeat([0.0, 1.0], len(half))
+        assert calculate_quantile_result(values, 50.0, np.tile(half, 2)).value == 0.0

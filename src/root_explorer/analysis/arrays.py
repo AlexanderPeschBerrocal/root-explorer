@@ -218,7 +218,7 @@ def nth_per_event(arr: Any, index: int) -> np.ndarray:
 def reduce_per_event(arr: Any, mode: str) -> np.ndarray:
     require_scalar_collection(arr, f"{mode} per event")
     try:
-        # A stored NaN counts as a missing value, as everywhere else.
+        # A stored NaN counts as a missing value; only the multiplicity includes it.
         values = ak.nan_to_none(ak.values_astype(arr, np.float64))
         if mode == "sum":
             out = ak.sum(values, axis=1)

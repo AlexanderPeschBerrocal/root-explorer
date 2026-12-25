@@ -222,7 +222,7 @@ def test_app_explains_objects_excluded_by_a_colour_reduction(events_path, plot_t
     at.selectbox(key="color_branch").select("Muon_pt").run()
     assert any(
         caption.value
-        == "Events with an empty collection have no max, so their objects are not plotted."
+        == "Events without any value in the collection have no max, so their objects are not plotted."
         for caption in at.caption
     )
 
@@ -230,7 +230,7 @@ def test_app_explains_objects_excluded_by_a_colour_reduction(events_path, plot_t
     assert not at.exception
     note = at.session_state["plot_result"]["exclusion_note"]
     assert note.startswith("2 values were excluded")
-    assert "too short for a colour or cut reduction" in note
+    assert "has only missing values or is too short for a colour or cut reduction" in note
 
 
 def test_cut_caption_names_the_nth_index(events_path) -> None:
