@@ -189,7 +189,10 @@ def render_event_plot_tab(
             shortcuts_enabled=shortcuts_enabled,
         )
     with output:
-        st.subheader(f"Output: event {event_index}", anchor=False)
+        # Name the event of the displayed plot, which stays until a new one is made.
+        result = None if make_plot else st.session_state.get("event_plot_result")
+        shown_event = event_index if result is None else result["event_index"]
+        st.subheader(f"Output: event {shown_event}", anchor=False)
         _generate_and_show(request, make_plot, "event_plot_result", "event_export")
 
 
@@ -375,6 +378,7 @@ def _generate_and_show(
                 *result.get("warnings", []),
             ]
             result["settings"] = _plot_settings(request)
+            result["event_index"] = request.event_index
             store_plot_result(result_key, result)
             stored = True
         except ArrayShapeMismatchError as exc:

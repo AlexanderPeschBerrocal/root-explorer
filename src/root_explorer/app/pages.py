@@ -177,14 +177,16 @@ def render_root_objects_browser(
         # selection events are unavailable (or no row is selected), provide an
         # explicit object selector so the Open action is never hidden.
         candidates = tuple(info for info in objects if info.kind in {"graph", "histogram"})
-        selected_info = None
-        rows = selection.selection.rows
-        if rows:
-            row = rows[0]
-            if 0 <= row < len(objects) and objects[row].kind in {"graph", "histogram"}:
-                selected_info = objects[row]
-
-        if selected_info is None and candidates:
+        rows = [row for row in selection.selection.rows if 0 <= row < len(objects)]
+        selected_info = objects[rows[0]] if rows else None
+        if selected_info is not None and selected_info not in candidates:
+            # Never offer a different object than the one in the selected row.
+            st.info(
+                f"`{selected_info.qualified_path}` ({selected_info.classname}) cannot be opened "
+                "in the viewer. Select a histogram, profile or graph."
+            )
+            selected_info = None
+        elif selected_info is None and candidates:
             candidate_paths = [info.qualified_path for info in candidates]
             # Opening an object switches to the compact layout. The selector must not
             # depend on the layout, and it starts at an opened object, so it keeps

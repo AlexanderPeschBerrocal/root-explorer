@@ -190,7 +190,7 @@ def clear_data_results() -> None:
     for key in ["plot_result", "event_plot_result"]:
         discard_plot_result(key)
     clear_ranking()
-    for key in ["event_index", "data_context"]:
+    for key in ["event_index", "event_index_jump", "data_context"]:
         st.session_state.pop(key, None)
 
 

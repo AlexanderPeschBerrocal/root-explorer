@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -379,3 +380,84 @@ def test_colour_limits_belong_to_the_opened_histogram(tmp_path) -> None:
     assert _viewer_widget(at, "hist", "text_input", "Colour minimum").value == ""
     assert not _viewer_widget(at, "hist", "checkbox", "Log colour scale").value
     assert _viewer_widget(at, "hist", "selectbox", "Colour map").value == "Plasma"
+
+
+def _index_input(at: AppTest):
+    return next(item for item in at.number_input if item.label == "event index")
+
+
+def _output_heading(at: AppTest) -> str:
+    return next(item.value for item in at.subheader if item.value.startswith("Output: event"))
+
+
+def test_every_event_index_change_takes_effect(root_path) -> None:
+    at = _app(root_path)
+    for expected in (1, 2, 3):
+        _index_input(at).increment().run()
+        assert _index_input(at).value == expected
+        assert _output_heading(at) == f"Output: event {expected}"
+    for value in (5, 9, 4):
+        _index_input(at).set_value(value).run()
+        assert _index_input(at).value == value
+    assert not at.exception
+
+
+def test_ranking_jumps_follow_and_precede_manual_changes(root_path) -> None:
+    at = _app(root_path)
+    at.button(key="rank_compute").click().run()
+    events = at.session_state["rank_df"]["event"].astype(int).tolist()
+    for event in events[:2]:
+        jump = next(item for item in at.selectbox if item.label == "jump to event")
+        jump.select(event).run()
+        next(item for item in at.button if item.label == "Use selected event").click().run()
+        assert _index_input(at).value == event
+        manual = 0 if event else 1
+        _index_input(at).set_value(manual).run()
+        assert _index_input(at).value == manual
+    assert not at.exception
+
+
+def test_event_output_heading_names_the_plotted_event(root_path) -> None:
+    at = _app(root_path)
+    at.button(key="event_make").click().run()
+    assert _output_heading(at) == "Output: event 0"
+    _index_input(at).set_value(7).run()
+    assert _output_heading(at) == "Output: event 0"
+    assert _notices(at)
+    at.button(key="event_make").click().run()
+    assert _output_heading(at) == "Output: event 7"
+    assert not _notices(at)
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_a_row_that_cannot_be_opened_never_opens_another_object(monkeypatch, compact) -> None:
+    at = _app(OBJECTS_PATH)
+    if compact:
+        _open_object(at, "plain_graph (TGraph)")
+    opened = at.session_state["root_inspector_open"] if compact else None
+    # AppTest cannot click a table row, so report one as selected.
+    dataframe = st.dataframe
+    selected = "Events"
+
+    def selecting_dataframe(data, *args, **kwargs):
+        result = dataframe(data, *args, **kwargs)
+        if not str(kwargs.get("key")).startswith("root_object_selection_"):
+            return result
+        row = [str(name).split(";")[0] for name in data["object"]].index(selected)
+        return SimpleNamespace(selection=SimpleNamespace(rows=[row]))
+
+    monkeypatch.setattr(st, "dataframe", selecting_dataframe)
+    at.run()
+    assert at.button(key="root_object_open").disabled
+    assert _notices(at, "`Events;1` (TTree) cannot be opened in the viewer")
+    assert not any("Ready to open" in caption.value for caption in at.caption)
+    assert not any(item.label == "Object to inspect" for item in at.selectbox)
+    if compact:
+        assert at.session_state["root_inspector_open"] == opened
+
+    selected = "histogram_1d"
+    at.run()
+    assert not at.button(key="root_object_open").disabled
+    at.button(key="root_object_open").click().run()
+    assert at.session_state["root_inspector_open"][1] == "histogram_1d;1"
+    assert not at.exception

@@ -30,7 +30,7 @@ and ranking are unavailable.
 
 ## Browse stored ROOT objects
 
-The **ROOT file contents** browser lists objects and their directory paths without loading their contents. It is at the top of the **Branches and objects** tab (**Fields and objects** for an RNTuple), or in the **ROOT objects** tab when the file has no usable event container. Use **Filter ROOT objects** to search the catalogue, select an inspectable object and click **Open selected object** (shortcut **O**). The fallback **Object to inspect** selector can be used when browser row selection is unavailable. **Close inspection** (shortcut **Esc**) returns to the full catalogue.
+The **ROOT file contents** browser lists objects and their directory paths without loading their contents. It is at the top of the **Branches and objects** tab (**Fields and objects** for an RNTuple), or in the **ROOT objects** tab when the file has no usable event container. Use **Filter ROOT objects** to search the catalogue, select an inspectable object and click **Open selected object** (shortcut **O**). The fallback **Object to inspect** selector is shown while no row is selected and can be used when browser row selection is unavailable. If the selected row cannot be opened, for example a TTree, a note says so and the button is disabled. **Close inspection** (shortcut **Esc**) returns to the full catalogue.
 
 ROOT Explorer can plot the following stored ROOT classes:
 
