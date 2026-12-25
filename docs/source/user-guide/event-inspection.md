@@ -53,7 +53,7 @@ Events with equal values are listed in entry order.
 
 An empty collection has multiplicity, sum and threshold counts of zero;
 its mean and extrema are non-finite and excluded from ranking. For a scalar
-field, multiplicity is one, threshold counts are zero or one, and other
+field, multiplicity is one (or missing, if the value is missing), threshold counts are zero or one, and other
 measures use the scalar value, optionally made absolute.
 
 Ranking uses the sidebar's read range but **does not apply Plotter cuts or

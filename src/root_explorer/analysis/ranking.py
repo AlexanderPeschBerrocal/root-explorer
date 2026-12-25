@@ -69,6 +69,8 @@ def _cached_event_metric(
             is_jagged = False
 
         if is_jagged:
+            # Skip stored NaN values in every measure, as in reduce_per_event().
+            vals = ak.nan_to_none(vals)
             if mode == "sum":
                 reduced = ak.sum(vals, axis=1)
             elif mode == "mean":
