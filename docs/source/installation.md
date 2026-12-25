@@ -77,8 +77,10 @@ root-explorer file.root --no-browser  # do not open a browser window
 root-explorer --server.maxUploadSize 200 file.root  # forward a Streamlit setting
 ```
 
-Only one ROOT file can be given; additional file arguments, also after `--`,
-are rejected with an error.
+Only one input can be given; additional file arguments, also after `--`, are
+rejected with an error. To open several files as one dataset, pass their directory
+or a pattern in quotes, for example `root-explorer 'data/*.root'`. Without quotes,
+the shell replaces the pattern with the individual files.
 
 `python -m root_explorer` is equivalent. Further options are passed to Streamlit, using either `--server.maxUploadSize=200` or `--server.maxUploadSize 200`, before or after the ROOT filename; run `root-explorer --help` for an overview. Boolean Streamlit settings also require a value, for example `--server.headless true`. The command applies the project's Streamlit defaults, such as the 4096 MiB upload limit, independently of the current directory. It listens only on `127.0.0.1`, so the app is reachable from your own computer only; to share it on a trusted network, pass `--server.address 0.0.0.0` (see the network note above). Starting the app with `streamlit run streamlit_app.py` from the repository root continues to work.
 

@@ -17,6 +17,11 @@ APP_SCRIPT = files("root_explorer").joinpath("streamlit_app.py")
 # a test keeps both definitions identical.
 REMOTE_PREFIXES = ("root://", "http://", "https://")
 
+ONE_SOURCE_HINT = (
+    "only one ROOT file can be given. To open several files as one dataset, pass their "
+    "directory or a pattern in quotes, such as 'data/*.root'"
+)
+
 # Settings from the repository's .streamlit/config.toml. Streamlit only reads that
 # file from the current directory, so the launcher passes them explicitly; options
 # given on the command line come later and take precedence.
@@ -41,7 +46,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "root_file",
         nargs="?",
-        help="ROOT file path or root:// / http(s):// URL to open on start-up.",
+        help=(
+            "ROOT file, directory of ROOT files, quoted pattern such as 'data/*.root', "
+            "or root:// / http(s):// URL to open on start-up."
+        ),
     )
     parser.add_argument("--port", type=int, help="Port to serve the application on.")
     parser.add_argument(
@@ -79,11 +87,11 @@ def streamlit_arguments(argv: Sequence[str] | None = None) -> list[str]:
     # argument to the app, which would then open that file instead.
     for token in streamlit_options:
         if not token.startswith("-"):
-            parser.error(f"unexpected argument {token!r}; only one ROOT file can be given")
+            parser.error(f"unexpected argument {token!r}; {ONE_SOURCE_HINT}")
     if separated:
         if args.root_file is not None or len(separated) > 1:
             extra = separated[0] if args.root_file is not None else separated[1]
-            parser.error(f"unexpected argument {extra!r}; only one ROOT file can be given")
+            parser.error(f"unexpected argument {extra!r}; {ONE_SOURCE_HINT}")
         args.root_file = separated[0]
     arguments = ["run", str(APP_SCRIPT), *DEFAULT_STREAMLIT_OPTIONS]
     if args.port is not None:

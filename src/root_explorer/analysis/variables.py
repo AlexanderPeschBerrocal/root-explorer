@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from ..io.source import SourcePath
 from ..models import VariableSpec
 from .arrays import (
     branch_values,
@@ -20,13 +21,13 @@ from .arrays import (
 )
 
 VariableEvaluator = Callable[
-    [VariableSpec, str, str, int, int | None, int | None], tuple[np.ndarray, str]
+    [VariableSpec, SourcePath, str, int, int | None, int | None], tuple[np.ndarray, str]
 ]
 
 
 def evaluate_branch_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -41,7 +42,7 @@ def evaluate_branch_variable(
 
 
 def _read_per_event_input(
-    path: str,
+    path: SourcePath,
     tree_name: str,
     branch: str,
     entry_start: int,
@@ -60,7 +61,7 @@ def _read_per_event_input(
 
 def evaluate_multiplicity_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -75,7 +76,7 @@ def evaluate_multiplicity_variable(
 
 def evaluate_nth_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -90,7 +91,7 @@ def evaluate_nth_variable(
 
 def evaluate_reduced_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -107,7 +108,7 @@ def evaluate_reduced_variable(
 
 def evaluate_absolute_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -123,7 +124,7 @@ def evaluate_absolute_variable(
 
 def evaluate_r_xy_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -139,7 +140,7 @@ def evaluate_r_xy_variable(
 
 def evaluate_phi_xy_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -155,7 +156,7 @@ def evaluate_phi_xy_variable(
 
 def evaluate_eta_xyz_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -175,7 +176,7 @@ def evaluate_eta_xyz_variable(
 
 def evaluate_magnitude_3d_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -191,7 +192,7 @@ def evaluate_magnitude_3d_variable(
 
 def evaluate_energy_massless_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -208,7 +209,7 @@ def evaluate_energy_massless_variable(
 
 def evaluate_energy_massive_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -229,7 +230,7 @@ def evaluate_energy_massive_variable(
 
 def evaluate_invariant_mass_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -249,7 +250,7 @@ def evaluate_invariant_mass_variable(
 
 def evaluate_ratio_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -268,7 +269,7 @@ def evaluate_ratio_variable(
 
 def evaluate_difference_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -284,7 +285,7 @@ def evaluate_difference_variable(
 
 def evaluate_sum_ab_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -300,7 +301,7 @@ def evaluate_sum_ab_variable(
 
 def evaluate_product_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -316,7 +317,7 @@ def evaluate_product_variable(
 
 def evaluate_delta_phi_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -332,7 +333,7 @@ def evaluate_delta_phi_variable(
 
 def evaluate_delta_eta_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -348,7 +349,7 @@ def evaluate_delta_eta_variable(
 
 def evaluate_delta_r_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -401,7 +402,7 @@ def variable_evaluator(spec: VariableSpec) -> VariableEvaluator:
 
 def evaluate_variable(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -421,7 +422,7 @@ def _required_branch(spec: VariableSpec) -> str:
 def _read_derived_values(
     spec: VariableSpec,
     count: int,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,

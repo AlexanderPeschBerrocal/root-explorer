@@ -1,0 +1,360 @@
+"""Directories and patterns read as one logical dataset (#45)."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import awkward as ak
+import matplotlib.pyplot as plt
+import numpy as np
+import pytest
+import uproot
+from conftest import _generate_event_fields, _generate_object_only_root
+from streamlit.testing.v1 import AppTest
+
+from root_explorer.analysis.ranking import compute_event_metric
+from root_explorer.io import root as root_io
+from root_explorer.io.source import (
+    SourceUnavailableError,
+    resolve_local_source,
+    source_version,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+COUNTS = (12, 0, 7, 20)
+TOTAL = sum(COUNTS)
+
+
+def _write(path: Path, fields: dict[str, object], kind: str = "TTree") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with uproot.recreate(path) as file:
+        if kind == "TTree":
+            file.mktree("Events", fields)
+        else:
+            file.mkrntuple("Events", fields)
+    return path
+
+
+def _fields(n_events: int, seed: int) -> dict[str, object]:
+    fields = _generate_event_fields(n_events=max(n_events, 1), seed=seed)
+    fields["fixed"] = np.arange(3 * max(n_events, 1), dtype=np.float32).reshape(-1, 3) + seed
+    return {name: values[:n_events] for name, values in fields.items()}
+
+
+@pytest.fixture(params=["TTree", "RNTuple"])
+def dataset(tmp_path, request) -> tuple[tuple[str, ...], dict[str, ak.Array]]:
+    """Write four files, one of them without events, and return the expected data."""
+
+    parts = [_fields(count, seed) for seed, count in enumerate(COUNTS)]
+    for index, part in enumerate(parts):
+        _write(tmp_path / "data" / f"part_{index}.root", part, request.param)
+    expected = {
+        name: ak.concatenate([ak.Array(part[name]) for part in parts if len(part[name])])
+        for name in parts[0]
+    }
+    paths = resolve_local_source(str(tmp_path / "data"))
+    assert isinstance(paths, tuple)
+    return paths, expected
+
+
+@pytest.fixture
+def tree_directory(tmp_path) -> Path:
+    for index, count in enumerate((12, 7, 20)):
+        _write(tmp_path / "data" / f"part_{index}.root", _fields(count, index))
+    return tmp_path / "data"
+
+
+def _app(path: Path | str) -> AppTest:
+    at = AppTest.from_file(PROJECT_ROOT / "streamlit_app.py", default_timeout=30).run()
+    return at.text_input(key="root_path").input(str(path)).run()
+
+
+def _texts(elements) -> str:
+    return "\n".join(element.value for element in elements)
+
+
+# --- Resolving the input ------------------------------------------------------------------
+
+
+def _names(source) -> list[str]:
+    assert isinstance(source, tuple)
+    return [Path(path).name for path in source]
+
+
+def test_directories_and_patterns_resolve_to_ordered_root_files(tmp_path) -> None:
+    for name in ("f_10.root", "f_2.root", "g.ROOT", "notes.txt", ".hidden.root", "sub/s.root"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).touch()
+    (tmp_path / "folder.root").mkdir()
+
+    expected = ["f_2.root", "f_10.root", "g.ROOT"]
+    assert _names(resolve_local_source(str(tmp_path))) == expected
+    assert _names(resolve_local_source(f"{tmp_path}{os.sep}")) == expected
+    assert _names(resolve_local_source(str(tmp_path / "*"))) == expected
+    assert _names(resolve_local_source(str(tmp_path / "f_*.root"))) == expected[:2]
+    assert _names(resolve_local_source(str(tmp_path / "f_[2].root"))) == ["f_2.root"]
+    assert _names(resolve_local_source(str(tmp_path / "**" / "s*.root"))) == ["s.root"]
+
+
+def test_existing_files_are_taken_literally(tmp_path) -> None:
+    path = tmp_path / "run[1]*.root"
+    path.touch()
+    assert resolve_local_source(str(path)) == str(path)
+    directory = tmp_path / "set[1]"
+    directory.mkdir()
+    (directory / "a.root").touch()
+    assert _names(resolve_local_source(str(directory))) == ["a.root"]
+
+
+def test_inputs_without_root_files_are_explained(tmp_path) -> None:
+    (tmp_path / "notes.txt").touch()
+    with pytest.raises(SourceUnavailableError, match=r"No ROOT files .* in directory"):
+        resolve_local_source(str(tmp_path))
+    with pytest.raises(SourceUnavailableError, match=r"No ROOT files .* match"):
+        resolve_local_source(str(tmp_path / "*.root"))
+    with pytest.raises(SourceUnavailableError, match="File does not exist"):
+        resolve_local_source(str(tmp_path / "missing.root"))
+
+
+def test_dangling_links_are_reported_instead_of_dropped(tmp_path) -> None:
+    (tmp_path / "a.root").touch()
+    (tmp_path / "b.root").symlink_to(tmp_path / "gone.root")
+    paths = resolve_local_source(str(tmp_path))
+    assert _names(paths) == ["a.root", "b.root"]
+    with pytest.raises(SourceUnavailableError, match=r"b\.root"):
+        source_version(paths)
+
+
+def test_source_version_follows_every_file_and_the_order(tmp_path) -> None:
+    paths = tuple(str(tmp_path / name) for name in ("a.root", "b.root"))
+    for path in paths:
+        Path(path).write_bytes(b"1")
+    version = source_version(paths)
+    assert version == source_version(paths)
+    assert version != source_version(paths[:1])
+    assert version != source_version(paths[::-1])
+    Path(paths[1]).write_bytes(b"12")
+    assert version != source_version(paths)
+
+
+# --- Reading ------------------------------------------------------------------------------
+
+
+def test_ranges_equal_the_concatenated_files(dataset) -> None:
+    paths, expected = dataset
+    assert root_io.get_entry_count(paths, "Events") == TOTAL
+    names = {field.name for field in root_io.get_field_info(paths, "Events")}
+    assert set(expected) <= names
+    ranges = [(0, None), (0, TOTAL), (3, 9), (5, 15), (12, 19), (11, 20), (18, 39), (38, 39)]
+    for name in ("event", "Muon_pt", "genWeight", "fixed", "nJet"):
+        for start, stop in ranges:
+            values = root_io.read_field(paths, "Events", name, start, stop)
+            assert ak.array_equal(values, expected[name][start:stop], dtype_exact=True), name
+        # An empty range keeps the type.
+        empty = root_io.read_field(paths, "Events", name, 4, 4)
+        assert len(empty) == 0
+        assert empty.type.content == root_io.read_field(paths, "Events", name, 0, 1).type.content
+
+
+def test_events_equal_the_concatenated_files(dataset) -> None:
+    paths, expected = dataset
+    for index in range(TOTAL):
+        value = root_io.read_event_field(paths, "Events", "Muon_pt", index)
+        np.testing.assert_array_equal(np.asarray(value), np.asarray(expected["Muon_pt"][index]))
+    for index in (-1, TOTAL):
+        with pytest.raises(root_io.FieldReadError, match="outside the 4 files"):
+            root_io.read_event_field(paths, "Events", "Muon_pt", index)
+
+
+def test_only_the_files_of_the_range_are_opened(dataset, monkeypatch) -> None:
+    paths, _ = dataset
+    root_io.get_entry_count(paths, "Events")
+    opened = []
+    open_source = root_io.open_uproot_source
+
+    def recording_open(path):
+        opened.append(Path(path).name)
+        return open_source(path)
+
+    monkeypatch.setattr(root_io, "open_uproot_source", recording_open)
+    root_io.read_field(paths, "Events", "event", 13, 18)
+    assert opened == ["part_2.root"]
+    opened.clear()
+    root_io.read_field(paths, "Events", "event", 10, 14)
+    assert opened == ["part_0.root", "part_2.root"]
+    opened.clear()
+    root_io.read_event_field(paths, "Events", "event", 30)
+    assert opened == ["part_3.root"]
+
+
+def test_ranking_uses_global_event_numbers(dataset) -> None:
+    paths, expected = dataset
+    events, values = compute_event_metric(
+        paths, "Events", "Muon_pt", "sum", 10, 30, threshold=None, abs_value=False
+    )
+    assert events.tolist() == list(range(10, 30))
+    np.testing.assert_allclose(values, ak.sum(expected["Muon_pt"][10:30], axis=1), rtol=1e-5)
+
+
+# --- Compatibility ------------------------------------------------------------------------
+
+
+def test_fields_that_differ_between_files_are_named_and_not_offered(tmp_path) -> None:
+    _write(tmp_path / "a.root", {"x": np.ones(2), "first": np.ones(2), "y": np.ones(2)})
+    _write(
+        tmp_path / "b.root",
+        {"x": np.ones(2), "second": np.ones(2), "y": np.ones(2, dtype=np.float32)},
+    )
+    paths = resolve_local_source(str(tmp_path))
+    schema = root_io.get_file_set_schema(paths, "Events")
+    assert [field.name for field in schema.field_info] == ["x"]
+    assert schema.excluded == {
+        "first": "missing in `b.root`",
+        "second": "missing in `a.root`",
+        "y": "scalar float64 in `a.root`, scalar float32 in `b.root`",
+    }
+
+
+def test_containers_name_the_files_that_lack_them(tmp_path) -> None:
+    _write(tmp_path / "a.root", {"x": np.ones(2)})
+    _write(tmp_path / "b.root", {"x": np.ones(2)}, "RNTuple")
+    _generate_object_only_root(tmp_path / "c.root")
+    (container,) = root_io.get_container_availability(resolve_local_source(str(tmp_path)))
+    assert container.info.path == "Events"
+    assert container.problems == ("RNTuple in `b.root`", "missing in `c.root`")
+
+
+def test_app_refuses_a_container_that_is_missing_in_a_file(tmp_path) -> None:
+    _write(tmp_path / "a.root", {"x": np.ones(2)})
+    _generate_object_only_root(tmp_path / "b.root")
+    at = _app(tmp_path)
+    assert not at.exception
+    assert "`Events` cannot be read as one dataset: missing in `b.root`" in _texts(at.error)
+    assert [tab.label for tab in at.tabs] == ["ROOT objects", "Geometry"]
+
+
+def test_app_starts_with_a_shared_container_and_names_the_others(tmp_path) -> None:
+    for name, trees in (("a", ("Extra", "Events")), ("b", ("Events",))):
+        with uproot.recreate(tmp_path / f"{name}.root") as file:
+            for tree in trees:
+                file.mktree(tree, {"x": np.ones(3)})
+    at = _app(tmp_path)
+    container = next(item for item in at.selectbox if item.label == "Event container")
+    assert container.value == "Events"
+    assert "Not in all files: `Extra` (missing in `b.root`)." in _texts(at.caption)
+    container.select("Extra").run()
+    assert "`Extra` cannot be read as one dataset" in _texts(at.error)
+
+
+def test_app_names_an_unreadable_file(tree_directory) -> None:
+    (tree_directory / "part_1.root").write_bytes(b"not a ROOT file at all")
+    at = _app(tree_directory)
+    assert not at.exception
+    assert "`part_1.root`" in _texts(at.error)
+
+
+# --- Application --------------------------------------------------------------------------
+
+
+def _expected(directory: Path, field: str) -> ak.Array:
+    return ak.concatenate(
+        [uproot.open(path)["Events"][field].array() for path in sorted(directory.glob("*.root"))]
+    )
+
+
+@pytest.mark.parametrize("pattern", ["", "*.root"])
+def test_app_plots_and_inspects_events_across_files(tree_directory, pattern) -> None:
+    at = _app(tree_directory / pattern)
+    assert not at.exception
+    assert not at.error
+    captions = _texts(at.caption)
+    assert "Matched **3** ROOT files" in captions
+    assert "The read range covers 3 of 3 files." in captions
+    assert "Entries/events: **39**" in _texts(at.markdown)
+    assert any("first of the 3 files" in info.value for info in at.info)
+
+    at.selectbox(key="x_branch").select("Muon_pt").run()
+    at.button(key="plot_make").click().run()
+    assert not at.exception
+    summary = at.session_state["plot_result"]["summary"]
+    expected = _expected(tree_directory, "Muon_pt")
+    assert str(ak.count(expected)) in summary.to_string()
+
+    index = next(item for item in at.number_input if item.label == "event index")
+    index.set_value(25).run()
+    at.selectbox(key="event_x_branch").select("event").run()
+    at.button(key="event_make").click().run()
+    assert not at.exception
+    summary = at.session_state["event_plot_result"]["summary"]
+    assert float(summary["mean"].iloc[0]) == float(_expected(tree_directory, "event")[25])
+
+
+def test_app_follows_added_files(tree_directory) -> None:
+    at = _app(tree_directory)
+    at.button(key="plot_make").click().run()
+    assert "plot_result" in at.session_state
+    _write(tree_directory / "part_3.root", _fields(5, 9))
+    at.run()
+    assert "Matched **4** ROOT files" in _texts(at.caption)
+    assert "Entries/events: **44**" in _texts(at.markdown)
+    assert "plot_result" not in at.session_state
+
+
+def test_app_names_excluded_branches(tmp_path) -> None:
+    _write(tmp_path / "a.root", {"x": np.ones(2), "only_a": np.ones(2)})
+    _write(tmp_path / "b.root", {"x": np.ones(2)})
+    at = _app(tmp_path)
+    assert "1 branch is not offered" in _texts(at.warning)
+    assert at.selectbox(key="x_branch").options == ["x"]
+    tables = [table.value for table in at.dataframe if "reason" in table.value]
+    assert tables[0]["reason"].tolist() == ["missing in `b.root`"]
+
+
+def test_a_single_match_behaves_like_the_file(root_path) -> None:
+    at = _app(root_path.parent)
+    assert "Matched **1** ROOT file: `test_nanoaod.root`" in _texts(at.caption)
+    assert at.session_state["data_context"][0] == str(root_path)
+    assert not any("first of the" in info.value for info in at.info)
+
+
+def test_app_explains_a_pattern_without_matches(tmp_path) -> None:
+    at = _app(tmp_path / "*.root")
+    assert _texts(at.error) == f"No ROOT files (*.root) match: {tmp_path / '*.root'}"
+
+
+# --- Export -------------------------------------------------------------------------------
+
+
+def test_exported_script_reads_all_files_without_root_explorer(tree_directory, tmp_path) -> None:
+    at = _app(tree_directory)
+    at.selectbox(key="x_branch").select("Muon_pt").run()
+    at.button(key="plot_make").click().run()
+    code = at.session_state["plot_result"]["code"]
+    assert "part_0.root" in code
+    assert "part_2.root" in code
+    assert "root_explorer." not in code
+    figure = at.session_state["plot_result"]["figure"]
+    heights = [patch.get_height() for patch in figure.axes[0].patches]
+    assert sum(heights) == ak.count(_expected(tree_directory, "Muon_pt"))
+
+    script = tmp_path / "plot.py"
+    check = (
+        "\nimport numpy as np\n"
+        "np.save('heights.npy', [p.get_height() for p in plt.gcf().axes[0].patches])\n"
+    )
+    script.write_text(code + check)
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=tmp_path,
+        env={**os.environ, "MPLBACKEND": "Agg"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    np.testing.assert_allclose(np.load(tmp_path / "heights.npy"), heights)
+    plt.close("all")

@@ -9,7 +9,7 @@ import os
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import matplotlib.pyplot as plt
 import pandas as pd
@@ -20,7 +20,7 @@ from ..analysis.fitting import FitResult, fit_model_formula
 from ..analysis.histograms import HistogramNormalisationResult
 from ..analysis.statistics import QuantileResult, ThresholdResult
 from ..io.root import FieldReadError, ObjectReadError
-from ..io.source import is_remote_source
+from ..io.source import SourcePath, is_remote_source
 from ..models import FieldInfo
 from ..plotting.plots import (
     DEFAULT_EXPORT_DPI,
@@ -459,13 +459,19 @@ def collection_summary(field_info: list[FieldInfo], *, item_plural: str = "field
     return pd.DataFrame(rows)
 
 
-def local_absolute_path(path: str) -> str:
+@overload
+def local_absolute_path(path: str) -> str: ...
+@overload
+def local_absolute_path(path: SourcePath) -> SourcePath: ...
+def local_absolute_path(path: SourcePath) -> SourcePath:
     """Return ``path`` made absolute unless it names a remote source.
 
     Exported plot scripts embed the ROOT path, so a path relative to the app's
     working directory would break when the script runs from elsewhere.
     """
 
+    if not isinstance(path, str):
+        return tuple(local_absolute_path(file) for file in path)
     return path if is_remote_source(path) else os.path.abspath(path)
 
 
