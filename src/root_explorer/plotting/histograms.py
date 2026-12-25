@@ -33,6 +33,9 @@ def histogram_errors(data: PersistedHistogram) -> np.ndarray | None:
     """Retrieve uncertainties without inventing Poisson errors for profiles."""
     variance = data.profile_variances
     if variance is None:
+        if data.histogram.storage_type is not hist.storage.Weight:
+            # Without Sumw2, ROOT's error is the root of the absolute bin content.
+            return np.asarray(np.sqrt(np.abs(data.histogram.values())), dtype=float)
         variance = data.histogram.variances()
     if variance is None:
         return None
@@ -43,11 +46,10 @@ def histogram_errors(data: PersistedHistogram) -> np.ndarray | None:
 def fit_persisted_histogram(data: PersistedHistogram, config: FitConfig) -> FitResult:
     """Fit with the same uncertainties that the error bars display.
 
-    ROOT histograms persisted without Sumw2 carry sqrt(N) errors, which Uproot
-    exposes as count variances of a Double storage.
+    ROOT histograms persisted without Sumw2 carry sqrt(|N|) errors.
     """
     errors = histogram_errors(data) if config.use_variances else None
-    # Without Sumw2, Uproot gives a Double storage whose variances are the counts.
+    # Without Sumw2, Uproot gives a storage without variances.
     count_errors = (
         data.profile_variances is None and data.histogram.storage_type is not hist.storage.Weight
     )

@@ -36,7 +36,7 @@ ROOT Explorer can plot the following stored ROOT classes:
 
 - **1D histograms:** `TH1` classes such as `TH1F`, `TH1D` and `TH1I`.
 - **2D histograms:** `TH2` classes such as `TH2F`, `TH2D` and `TH2I` (`TH2Poly` is not supported).
-- **Profiles:** `TProfile` and `TProfile2D`.
+- **Profiles:** `TProfile` and `TProfile2D`. Error bars follow the error mode stored in the profile, as in ROOT; the caption names it.
 - **Graphs:** `TGraph`, `TGraphErrors` and `TGraphAsymmErrors`.
 
 Other classes are listed in the browser with their ROOT class name but cannot be plotted. Classes whose names start with `TH3`, `TH2Poly`, `TProfile3D` or `TGraph` but are not listed above, such as `TH3D`, `TGraph2D` or `TGraphMultiErrors`, can be selected and opened, but show an unsupported-class warning instead of a plot. Specific capabilities depend on the object's ROOT class and dimensionality: a TProfile contains per-bin means, **not** event-count histogram yields. Histogram-only operations should not be assumed valid for profiles or graphs.

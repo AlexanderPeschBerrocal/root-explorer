@@ -69,7 +69,9 @@ def render_histogram_controls(
     h = data.histogram
     st.caption(" x ".join(f"{len(axis)} bins" for axis in h.axes))
     if data.is_profile:
-        st.caption("Profile: bin values are means, not event counts.")
+        st.caption(
+            f"Profile: bin values are means, not event counts. Errors: {data.error_description}."
+        )
     else:
         st.caption(f"Visible sum of bin contents: {float(np.sum(h.values())):g}")
     st.markdown("#### Histogram configuration", anchors=False)
