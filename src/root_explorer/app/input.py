@@ -3,29 +3,39 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from contextlib import nullcontext
+from itertools import accumulate
 from typing import Literal
 
 import streamlit as st
 
 from ..config import DEFAULT_MAX_ENTRIES
 from ..io.root import (
+    FileSetError,
     event_container_infos,
     event_container_kind_from_info,
+    get_container_availability,
     get_entry_count,
     get_field_info,
+    get_file_set_schema,
     get_root_catalogue,
     numeric_fields,
     parse_cli_rootfile,
     read_error_reason,
 )
 from ..io.source import (
+    ResolvedSource,
+    SourcePath,
     SourceUnavailableError,
+    code_span,
+    file_labels,
     is_remote_source,
     reload_source,
+    resolve_local_source,
+    source_files,
     source_version,
 )
-from ..models import RootObjectInfo
+from ..models import EventContainerAvailability, RootObjectInfo
 from .ranking import clear_ranking
 from .results import discard_plot_result, local_absolute_path, store_uploaded_file
 from .state import DataContext, RootFileContext
@@ -38,6 +48,8 @@ def render_data_input() -> RootFileContext:
     catalogue is available, the run continues even if the selected event container
     is empty or unreadable or the read range is invalid, so the ROOT object browser
     and geometry remain usable.
+
+    A directory or a pattern selects several files, which are read as one dataset.
     """
 
     cli_path = parse_cli_rootfile()
@@ -45,7 +57,15 @@ def render_data_input() -> RootFileContext:
     source_mode = st.radio("File source", ["Path", "Upload"], horizontal=True)
     root_path = ""
     if source_mode == "Path":
-        root_path = st.text_input("ROOT file path", value=cli_path or "", key="root_path")
+        root_path = st.text_input(
+            "ROOT file path",
+            value=cli_path or "",
+            key="root_path",
+            help=(
+                "A ROOT file, a directory or a pattern such as `/data/sample/*.root`. "
+                "Several files are read as one dataset."
+            ),
+        )
         # Pasted paths often carry invisible surrounding whitespace, and `~` is the
         # usual home-directory shorthand that the command-line launcher also expands.
         root_path = root_path.strip()
@@ -55,29 +75,30 @@ def render_data_input() -> RootFileContext:
         uploaded = st.file_uploader("Upload ROOT file", type=["root"])
         if uploaded is not None:
             root_path = store_uploaded_file(uploaded)
-            st.caption(f"Uploaded copy: `{root_path}`")
+            st.caption(f"Uploaded copy: {code_span(root_path)}")
 
     if not root_path:
         st.info("Provide a ROOT file to begin.")
         st.stop()
 
-    root_path_obj = Path(root_path)
-    if (
-        source_mode == "Path"
-        and not root_path_obj.exists()
-        and not root_path.startswith(("root://", "http://", "https://"))
-    ):
-        st.error(f"File does not exist: {root_path}")
-        st.stop()
-    # Read, cache and export a local file under one absolute path, so that a
-    # relative path typed in the box is not cached twice.
-    root_path = local_absolute_path(root_path)
-
+    resolved = ResolvedSource(root_path)
     try:
-        version = source_version(root_path)
+        if not is_remote_source(root_path):
+            resolved = resolve_local_source(root_path)
+        # Read, cache and export a local file under one absolute path, so that a
+        # relative path typed in the box is not cached twice.
+        source: SourcePath = local_absolute_path(resolved.path)
+        if len(source_files(source)) == 1:
+            source = source_files(source)[0]
+        version = source_version(source)
     except SourceUnavailableError as exc:
         st.error(str(exc))
         st.stop()
+    files = source_files(source)
+    # The object browser shows one file; event data come from the whole source.
+    root_path = files[0]
+    if not isinstance(resolved.path, str):
+        _show_matched_files(files, resolved)
     if is_remote_source(root_path) and st.button(
         "Reload source",
         key="reload_remote_source",
@@ -91,34 +112,69 @@ def render_data_input() -> RootFileContext:
 
     try:
         with st.spinner("Reading the ROOT file catalogue…"):
+            # Several files are opened together first, because its errors name the file.
+            shared = None if isinstance(source, str) else get_container_availability(source)
             catalogue = get_root_catalogue(root_path)
+            availability = (
+                tuple(EventContainerAvailability(info) for info in event_container_infos(catalogue))
+                if shared is None
+                else shared
+            )
+    except FileSetError as exc:
+        st.error(f"Could not open {exc}")
+        st.stop()
     except Exception as exc:
         st.error(f"Could not open ROOT file: {read_error_reason(exc)}")
         st.stop()
 
-    available_container_infos = event_container_infos(catalogue)
-    if not available_container_infos:
+    if not availability:
         st.info(
             "No TTrees or RNTuples containing event data were found. "
             "The ROOT object browser remains available."
         )
-        return RootFileContext(root_path=root_path, catalogue=catalogue, data=None)
+        return RootFileContext(root_path, catalogue, data=None, n_files=len(files))
 
-    available_containers = [info.path for info in available_container_infos]
-    event_container_name = st.selectbox("Event container", available_containers, index=0)
-    selected_container = next(
-        info for info in available_container_infos if info.path == event_container_name
+    # Start with a container that all files share, if there is one.
+    complete = [index for index, item in enumerate(availability) if not item.problems]
+    event_container_name = st.selectbox(
+        "Event container",
+        [item.info.path for item in availability],
+        index=complete[0] if complete else 0,
     )
-    container_kind = event_container_kind_from_info(selected_container)
+    selected = next(item for item in availability if item.info.path == event_container_name)
+    container_kind = event_container_kind_from_info(selected.info)
+    if selected.problems:
+        st.error(
+            f"{code_span(event_container_name)} cannot be read as one dataset: "
+            f"{_shortened(selected.problems)}. Choose another event container or a pattern "
+            "that matches only suitable files."
+        )
+        return RootFileContext(root_path, catalogue, data=None, n_files=len(files))
+    incomplete = [item for item in availability if item.problems]
+    if incomplete:
+        st.caption(
+            "Not in all files: "
+            + "; ".join(
+                f"{code_span(item.info.path)} ({_shortened(item.problems)})" for item in incomplete
+            )
+            + "."
+        )
     try:
-        n_entries = get_entry_count(root_path, event_container_name)
+        with (
+            nullcontext()
+            if isinstance(source, str)
+            else st.spinner("Comparing the files…", show_time=True)
+        ):
+            n_entries = get_entry_count(source, event_container_name)
     except Exception as exc:
         return _without_event_data(
-            root_path, catalogue, "unreadable_container", container_kind, exc
+            root_path, catalogue, "unreadable_container", container_kind, exc, len(files)
         )
     st.write(f"Entries/events: **{n_entries:,}**")
     if n_entries <= 0:
-        return _without_event_data(root_path, catalogue, "empty_container", container_kind)
+        return _without_event_data(
+            root_path, catalogue, "empty_container", container_kind, n_files=len(files)
+        )
 
     st.subheader("Read range", anchor=False)
     entry_start = st.number_input(
@@ -132,18 +188,24 @@ def render_data_input() -> RootFileContext:
         step=1,
     )
     if entry_stop <= entry_start:
-        return _without_event_data(root_path, catalogue, "invalid_entry_range", container_kind)
+        return _without_event_data(
+            root_path, catalogue, "invalid_entry_range", container_kind, n_files=len(files)
+        )
 
     try:
         item_plural = "fields" if container_kind == "RNTuple" else "branches"
         with st.spinner(f"Reading {item_plural} of the selected {container_kind}…"):
-            field_info = get_field_info(root_path, event_container_name)
+            field_info = get_field_info(source, event_container_name)
+        if not isinstance(source, str):
+            _show_file_set_notes(
+                source, event_container_name, int(entry_start), int(entry_stop), item_plural
+            )
     except Exception as exc:
         return _without_event_data(
-            root_path, catalogue, "unreadable_container", container_kind, exc
+            root_path, catalogue, "unreadable_container", container_kind, exc, len(files)
         )
     data_context = DataContext(
-        root_path=root_path,
+        root_path=source,
         event_container_name=event_container_name,
         n_entries=n_entries,
         entry_start=int(entry_start),
@@ -153,7 +215,78 @@ def render_data_input() -> RootFileContext:
         container_kind=container_kind,
         source_version=version,
     )
-    return RootFileContext(root_path=root_path, catalogue=catalogue, data=data_context)
+    return RootFileContext(root_path, catalogue, data=data_context, n_files=len(files))
+
+
+def _show_matched_files(files: tuple[str, ...], resolved: ResolvedSource) -> None:
+    """Report which files a directory or pattern matched, and what was left out."""
+
+    labels = file_labels(files)
+    if len(files) == 1:
+        st.caption(f"Matched **1** ROOT file: {code_span(labels[0])}")
+    else:
+        st.caption(
+            f"Matched **{len(files):,}** ROOT files, read in this order: "
+            f"{code_span(labels[0])} … {code_span(labels[-1])}"
+        )
+    if resolved.duplicates:
+        # Relative paths, if the bare names would not tell the links from the files.
+        links = file_labels((*files, *resolved.duplicates))[len(files) :]
+        names = _shortened(tuple(map(code_span, links)))
+        st.caption(f"Not read again, because they are links to files listed above: {names}.")
+    if resolved.unreadable:
+        names = _shortened(tuple(map(code_span, resolved.unreadable)))
+        st.warning(f"The dataset may be incomplete. Could not be searched: {names}.")
+    if resolved.invalid:
+        names = _shortened(tuple(map(code_span, resolved.invalid)))
+        st.warning(
+            "The dataset is incomplete. These files are left out, because their names "
+            f"contain invalid characters: {names}."
+        )
+
+
+def _shortened(items: tuple[str, ...], limit: int = 3) -> str:
+    """Join the first items and count the rest."""
+
+    rest = len(items) - limit
+    return ", ".join(items[:limit]) + (f" and {rest} more" if rest > 0 else "")
+
+
+def _show_file_set_notes(
+    paths: tuple[str, ...],
+    container_name: str,
+    entry_start: int,
+    entry_stop: int,
+    item_plural: str,
+) -> None:
+    """Say which files the read range covers and which fields cannot be combined."""
+
+    schema = get_file_set_schema(paths, container_name)
+    stops = list(accumulate(schema.entry_counts))
+    covered = sum(
+        stop > entry_start and stop - count < entry_stop and count > 0
+        for stop, count in zip(stops, schema.entry_counts, strict=True)
+    )
+    st.caption(f"The read range covers {covered:,} of {len(paths):,} files.")
+    if schema.empty_files:
+        names = _shortened(tuple(map(code_span, schema.empty_files)))
+        st.caption(f"Without entries, so their {item_plural} are not compared: {names}.")
+    if schema.excluded:
+        st.warning(
+            f"{len(schema.excluded):,} {item_plural} are not offered, because they are not "
+            "the same in all files."
+            if len(schema.excluded) > 1
+            else f"1 {'field' if item_plural == 'fields' else 'branch'} is not offered, "
+            "because it is not the same in all files."
+        )
+        # Wrapped text, because a table cuts the reasons off in the narrow sidebar.
+        with (
+            st.expander(f"Excluded {item_plural}"),
+            st.container(height=300 if len(schema.excluded) > 8 else "content"),
+        ):
+            st.markdown(
+                "\n".join(f"- {code_span(name)}: {why}" for name, why in schema.excluded.items())
+            )
 
 
 def _without_event_data(
@@ -162,6 +295,7 @@ def _without_event_data(
     reason: Literal["empty_container", "unreadable_container", "invalid_entry_range"],
     container_kind: str,
     error: Exception | None = None,
+    n_files: int = 1,
 ) -> RootFileContext:
     """Report an unusable event container while keeping the rest of the file available."""
 
@@ -178,10 +312,10 @@ def _without_event_data(
     else:
         st.error(
             f"Could not read the selected {container_kind}: "
-            f"{read_error_reason(error) if error is not None else 'unknown error'}. "
+            f"{read_error_reason(error).rstrip('.') if error is not None else 'unknown error'}. "
             "You can still browse the other ROOT objects in this file."
         )
-    return RootFileContext(root_path=root_path, catalogue=catalogue, data=None)
+    return RootFileContext(root_path, catalogue, data=None, n_files=n_files)
 
 
 def clear_data_results() -> None:

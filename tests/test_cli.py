@@ -151,7 +151,9 @@ def test_more_than_one_root_file_is_rejected(tokens, unexpected, capsys) -> None
     with pytest.raises(SystemExit) as error:
         cli.streamlit_arguments(tokens)
     assert error.value.code == 2
-    assert f"unexpected argument {unexpected!r}" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert f"unexpected argument {unexpected!r}" in error
+    assert "pattern in quotes" in " ".join(error.split())
 
 
 def test_separator_without_a_file_opens_nothing() -> None:

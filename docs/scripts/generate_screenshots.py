@@ -20,6 +20,7 @@ from pathlib import Path
 from generate_demo_data import generate
 from PIL import Image
 from playwright.sync_api import Locator, Page, expect, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = (
@@ -157,7 +158,13 @@ def choose_combobox(page: Page, section: Locator, name: str, value: str) -> None
                         f"Cannot find option {value!r} in selectbox {name!r}"
                     ) from None
                 continue
-        option.click()
+        try:
+            option.click(timeout=5000)
+        except PlaywrightTimeoutError:
+            # A pending rerun closed the popover after the option had appeared.
+            if attempt == 2:
+                raise
+            continue
         widget = section.get_by_role("combobox", name=name, exact=True)
         try:
             expect(widget).to_have_value(value, timeout=8000)
@@ -231,8 +238,8 @@ def verified_event_plot(page: Page, section: Locator) -> Locator:
 
 def select_demo(page: Page, data: Path) -> Locator:
     expect(page.get_by_text("ROOT Explorer", exact=True).first).to_be_visible(timeout=30000)
-    page.get_by_label("ROOT file path").fill(str(data))
-    page.get_by_label("ROOT file path").press("Tab")
+    page.get_by_role("textbox", name="ROOT file path").fill(str(data))
+    page.get_by_role("textbox", name="ROOT file path").press("Tab")
     expect(page.get_by_text("Entries/events:")).to_be_visible(timeout=30000)
     page.get_by_role("tab", name="Plotter").click()
     tab = page.get_by_role("tabpanel", name="Plotter")

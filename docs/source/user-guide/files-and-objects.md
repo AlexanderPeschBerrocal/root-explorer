@@ -28,6 +28,40 @@ If a non-empty container has no supported numeric fields, its metadata and ROOT
 objects remain browseable; the Plotter and Event inspection explain why plotting
 and ranking are unavailable.
 
+## Open several files as one dataset
+
+In **Path** mode, enter a directory or a pattern to read several local ROOT files as
+one dataset, without merging them:
+
+- `/data/my-sample/` reads the `.root` files directly inside the directory.
+- `/data/my-sample/run_*.root` reads the files that match. `**` matches any number of
+  directories, for example `/data/**/*.root`. A pattern must match the files, not only
+  their directories: use `/data/run_*/*.root` instead of `/data/run_*/`.
+
+Files that do not end in `.root` and hidden files are ignored. A file that is matched
+several times through links is read once, and the sidebar names the links. Directories
+that a pattern cannot search, for example for lack of permission, are named in a warning. `**`
+follows links to directories, but enters every directory only once. The sidebar reports how
+many files matched. They are read in alphabetical order, with numbers sorted by value,
+so `f_2.root` comes before `f_10.root`. Entry numbers continue across the files; this
+applies to the read range, cuts, event inspection and rankings. With many files, the
+default read range may cover only the first ones; a note below the range says how many.
+
+The files must fit together:
+
+- An event container that is missing in some files, or stored as a TTree in one and as
+  an RNTuple in another, cannot be read. A message names these files.
+- Branches or fields that are missing in some files or have a different type are not
+  offered. A note in the sidebar lists them with the reason. Files without entries are
+  not compared, because outputs without selected events often lack branches; the
+  sidebar names them.
+- A file that cannot be read stops the input with a message that names it.
+
+All files are treated as one sample. They are **not** scaled relative to each other, so
+do not combine simulated samples with different cross-sections in this way. The object
+browser shows the stored objects of the first file only. Patterns are not available for
+remote sources and uploads.
+
 ## Browse stored ROOT objects
 
 The **ROOT file contents** browser lists objects and their directory paths without loading their contents. It is at the top of the **Branches and objects** tab (**Fields and objects** for an RNTuple), or in the **ROOT objects** tab when the file has no usable event container. Use **Filter ROOT objects** to search the catalogue, select an inspectable object and click **Open selected object** (shortcut **O**). The fallback **Object to inspect** selector is shown while no row is selected and can be used when browser row selection is unavailable. If the selected row cannot be opened, for example a TTree, a note says so and the button is disabled. **Close inspection** (shortcut **Esc**) returns to the full catalogue.

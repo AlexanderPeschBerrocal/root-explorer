@@ -62,6 +62,7 @@ on your own computer: update it to a local file accessible to Python.
 Reading an `http(s)://` source from the script needs no additional packages;
 as in the application, the server must support HTTP range requests and an
 unresponsive server times out. A `root://` source requires `fsspec-xrootd`.
+For a directory or pattern, the script contains the list of files that were read.
 Uploads may appear as temporary paths on the server; keep a copy of the
 original ROOT file and replace that path in the script as well.
 

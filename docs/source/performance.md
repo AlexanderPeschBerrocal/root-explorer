@@ -15,11 +15,21 @@ server resources.
   Treat any scatter sample as a visualisation, not necessarily the full dataset.
 - For GDML, reduce parsed and drawn vertices and omit unneeded volumes.
 
+## Many files
+
+For a directory or pattern, every file is opened to compare the contents. The
+time grows with the number of files and branches: about 0.6 s per file was measured
+for a tree with 2,300 branches on a local disk, and trees with fewer branches are
+faster. The result is cached until a file changes. After that, only the files that
+the read range covers are opened, once for each branch that is read.
+
 ## Caching and changed files
 
 ROOT Explorer caches file catalogues, field metadata, read data, event rankings
 and parsed GDML geometry so that repeated interactions stay fast. Cache entries
 for **local files** are tied to the file's path, modification time and size.
+For a directory or pattern, added and removed files are noticed as well. The search is
+therefore repeated on every interaction; avoid `**` above very large directory trees.
 If a ROOT or GDML file is regenerated or replaced at the same path, the next
 interaction reads it again automatically, and plots and rankings created from
 the previous version are discarded; no restart is needed. If a file disappears

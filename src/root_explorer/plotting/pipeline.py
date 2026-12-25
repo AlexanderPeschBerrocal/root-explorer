@@ -36,6 +36,7 @@ from ..analysis.statistics import (
 )
 from ..analysis.variables import evaluate_variable
 from ..config import DEFAULT_MAX_POINTS
+from ..io.source import SourcePath
 from ..models import VariableSpec
 from .plots import (
     ColorClippingResult,
@@ -55,7 +56,7 @@ STATIC_PLOT_TYPES = frozenset({"1D histogram", "2D histogram", "2D scatter"})
 class StaticPlotSpec:
     """Complete, Streamlit-independent configuration for one static plot."""
 
-    root_path: str
+    root_path: SourcePath
     tree_name: str
     entry_start: int
     entry_stop: int | None

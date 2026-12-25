@@ -36,8 +36,7 @@ def render_field_browser(context: DataContext) -> None:
             for field in context.field_info
         ]
     ).rename(columns={"name": item_name, "field": f"{item_name} member"})
-    if "fixed_shape" in dataframe:
-        dataframe = dataframe.drop(columns="fixed_shape")
+    dataframe = dataframe.drop(columns=["fixed_shape", "value_type"], errors="ignore")
     if "description" in dataframe:
         if dataframe["description"].notna().any():
             dataframe["description"] = dataframe["description"].fillna("")
@@ -88,6 +87,7 @@ def render_root_objects_browser(
     catalogue: tuple[RootObjectInfo, ...],
     *,
     file_name: str | None = None,
+    n_files: int = 1,
     shortcuts_enabled: bool = True,
 ) -> None:
     """Browse metadata and open supported plot objects deliberately."""
@@ -115,6 +115,8 @@ def render_root_objects_browser(
         st.subheader("ROOT file contents", anchor=False)
         if file_name:
             st.caption(f"Objects in `{file_name}`. Selecting a row does not load its contents.")
+        if n_files > 1:
+            st.info(f"Stored objects are shown for the first of the {n_files} files only.")
 
         show_all_cycles = st.toggle(
             "Show all ROOT cycles",
@@ -280,11 +282,14 @@ def render_contents_tab(
     catalogue: tuple[RootObjectInfo, ...],
     *,
     file_name: str | None = None,
+    n_files: int = 1,
     shortcuts_enabled: bool = True,
 ) -> None:
     """Render file-level ROOT objects followed by the selected event-container schema."""
 
-    render_root_objects_browser(catalogue, file_name=file_name, shortcuts_enabled=shortcuts_enabled)
+    render_root_objects_browser(
+        catalogue, file_name=file_name, n_files=n_files, shortcuts_enabled=shortcuts_enabled
+    )
     st.divider()
     render_field_browser(context)
 

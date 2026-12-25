@@ -12,8 +12,8 @@ import textwrap
 from collections.abc import Callable, Hashable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 from importlib.util import resolve_name
-from types import MappingProxyType, ModuleType
-from typing import Any, cast
+from types import MappingProxyType, ModuleType, UnionType
+from typing import Any, cast, get_args, get_origin
 
 
 class SourceBundleError(ValueError):
@@ -226,6 +226,15 @@ def bundle_python_source(
                     visited.add(constant_key)
                     _claim_name(name, constant_key, emitted_names)
                     constants.append(f"{name} = {literal}")
+                continue
+
+            # An alias such as ``str | tuple[str, ...]`` documents the vendored signatures.
+            if _is_builtin_union(dependency):
+                alias_key = (f"alias {dependency!r}", name)
+                if alias_key not in visited:
+                    visited.add(alias_key)
+                    _claim_name(name, alias_key, emitted_names)
+                    constants.append(f"{name} = {dependency!r}")
                 continue
 
             if name in annotation_only:
@@ -549,3 +558,17 @@ def _is_source_constant(value: Any) -> bool:
             _is_source_constant(key) and _is_source_constant(item) for key, item in value.items()
         )
     return False
+
+
+def _is_builtin_union(value: Any) -> bool:
+    """Return whether ``value`` is a union that ``repr`` spells with built-in types only."""
+
+    def is_builtin(item: Any) -> bool:
+        if item is Ellipsis:
+            return True
+        origin = get_origin(item) or item
+        return getattr(origin, "__module__", "") == "builtins" and all(
+            is_builtin(argument) for argument in get_args(item)
+        )
+
+    return isinstance(value, UnionType) and all(is_builtin(item) for item in get_args(value))
