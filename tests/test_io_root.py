@@ -405,3 +405,40 @@ def test_unrelated_import_errors_of_remote_sources_are_not_reworded(monkeypatch)
     with pytest.raises(ImportError, match="cramjam") as error:
         root_io.open_uproot_source("https://example.org/data.root")
     assert not isinstance(error.value, root_io.RemoteBackendUnavailableError)
+
+
+NANOAOD_BRANCHES = [
+    "Electron_deltaEtaSC",
+    "Electron_eta",
+    "Electron_phi",
+    "Electron_dr03EcalRecHitSumEt",
+    "Electron_dr03HcalPtSum",
+    "Electron_pt",
+    "Electron_energyErr",
+    "Electron_mass",
+    "L1PreFiringWeight_Dn",
+    "genWeight",
+    "run",
+    "event",
+]
+
+
+@pytest.mark.parametrize(
+    ("options", "preferred", "expected"),
+    [
+        (NANOAOD_BRANCHES, ["pt", "energy", "eta", "x"], "Electron_pt"),
+        (NANOAOD_BRANCHES, ["eta"], "Electron_eta"),
+        (NANOAOD_BRANCHES, ["pt"], "Electron_pt"),
+        (NANOAOD_BRANCHES, ["mass", "m"], "Electron_mass"),
+        (NANOAOD_BRANCHES, ["weight", "genWeight", "eventWeight"], "genWeight"),
+        # One-letter names match whole names only, never parts of others.
+        (["event", "time", "Hit_X"], ["x"], "Hit_X"),
+        (["run", "energyErr", "time"], ["E"], "run"),
+        # Exact names win over members, and longer names still match by containment.
+        (["Muon_pt", "pt"], ["pt"], "pt"),
+        (["run", "leadingJetPt"], ["pt"], "leadingJetPt"),
+        (["run", "event"], ["pt"], "run"),
+    ],
+)
+def test_default_branch_prefers_member_names(options, preferred, expected) -> None:
+    assert options[root_io.choose_default(options, preferred)] == expected

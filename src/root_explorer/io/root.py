@@ -768,10 +768,25 @@ def field_choices(fields: list[str], query: str = "") -> list[str]:
 
 
 def choose_default(options: Sequence[str], preferred: Sequence[str]) -> int:
+    """Return the index of the option that best matches the ``preferred`` names.
+
+    An exact name wins, then the member name of a collection (``pt`` matches
+    ``Muon_pt``), then a name containing the preferred one. Within each step the
+    order of ``preferred`` decides. One-letter names such as ``E`` or ``x`` are part
+    of almost any name, so they never match by containment. Without any match, the
+    first option is selected.
+    """
+
     for item in preferred:
         if item in options:
             return list(options).index(item)
+    members = [split_collection(option)[1].casefold() for option in options]
     for item in preferred:
+        if item.casefold() in members:
+            return members.index(item.casefold())
+    for item in preferred:
+        if len(item) < 2:
+            continue
         for i, option in enumerate(options):
             if item.casefold() in option.casefold():
                 return i
