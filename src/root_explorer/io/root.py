@@ -722,11 +722,11 @@ def _cached_file_set_schema(
 
     counts: list[int] = []
     empty_files: list[str] = []
-    empty_fields: list[FieldInfo] = []
-    first_label: str | None = None
-    # The first file with a field defines the type that the other files must share.
-    reference: dict[str, tuple[FieldInfo, str]] = {}
-    excluded: dict[str, str] = {}
+    compared: list[str] = []
+    first_info: dict[str, FieldInfo] = {}
+    empty_info: list[FieldInfo] = []
+    # For each field, the files that have it, grouped by its type.
+    types: dict[str, dict[str, list[str]]] = {}
     for path, label in zip(paths, file_labels(paths), strict=True):
         with _file_set_errors(label), open_uproot_source(path) as root_file:
             container = root_file[container_name]
@@ -734,32 +734,39 @@ def _cached_file_set_schema(
             field_info = container_field_info(container)
         if counts[-1] == 0:
             empty_files.append(label)
-            empty_fields = empty_fields or field_info
+            empty_info = empty_info or field_info
             continue
-        fields = {field.name: field for field in field_info}
-        for name in reference.keys() - fields.keys():
-            excluded.setdefault(name, f"missing in `{label}`")
-        for name, field in fields.items():
-            if name not in reference:
-                reference[name] = (field, label)
-                if first_label is not None:
-                    excluded.setdefault(name, f"missing in `{first_label}`")
-                continue
-            expected, expected_label = reference[name]
-            if _field_type(field) != _field_type(expected):
-                excluded.setdefault(
-                    name,
-                    f"{_field_type(expected)} in `{expected_label}`, "
-                    f"{_field_type(field)} in `{label}`",
-                )
-        first_label = first_label or label
+        compared.append(label)
+        for field in field_info:
+            first_info.setdefault(field.name, field)
+            types.setdefault(field.name, {}).setdefault(_field_type(field), []).append(label)
+    excluded = {}
+    for name, by_type in sorted(types.items()):
+        reasons = []
+        if len(by_type) > 1:
+            reasons = [f"{kind} in {_name_files(labels)}" for kind, labels in by_type.items()]
+        if sum(len(labels) for labels in by_type.values()) < len(compared):
+            present = {label for labels in by_type.values() for label in labels}
+            missing = [label for label in compared if label not in present]
+            reasons.append(f"missing in {_name_files(missing)}")
+        if reasons:
+            excluded[name] = "; ".join(reasons)
     return FileSetSchema(
         entry_counts=tuple(counts),
-        field_info=[field for name, (field, _) in reference.items() if name not in excluded]
-        or ([] if reference else empty_fields),
-        excluded=dict(sorted(excluded.items())),
+        field_info=[field for name, field in first_info.items() if name not in excluded]
+        if compared
+        else empty_info,
+        excluded=excluded,
         empty_files=tuple(empty_files),
     )
+
+
+def _name_files(labels: Sequence[str], limit: int = 3) -> str:
+    """Name the first files and count the rest."""
+
+    rest = len(labels) - limit
+    named = ", ".join(f"`{label}`" for label in labels[:limit])
+    return named + (f" and {rest:,} more" if rest > 0 else "")
 
 
 def _field_type(field: FieldInfo) -> str:

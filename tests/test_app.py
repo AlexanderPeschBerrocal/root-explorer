@@ -253,7 +253,7 @@ def test_app_shows_invalid_path_error() -> None:
     at.text_input(key="root_path").input("/not/a/real/file.root").run()
 
     assert not at.exception
-    assert at.error[0].value == "File does not exist: /not/a/real/file.root"
+    assert at.error[0].value == "File does not exist: `/not/a/real/file.root`"
 
 
 def _load_root_file(at: AppTest, root_path) -> AppTest:

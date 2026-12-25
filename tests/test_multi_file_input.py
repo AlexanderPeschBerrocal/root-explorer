@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import glob
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import awkward as ak
 import matplotlib.pyplot as plt
@@ -19,6 +21,8 @@ from root_explorer.analysis.ranking import compute_event_metric
 from root_explorer.io import root as root_io
 from root_explorer.io.source import (
     SourceUnavailableError,
+    _without_duplicates,
+    code_span,
     file_labels,
     resolve_local_source,
     source_version,
@@ -157,13 +161,98 @@ def locked_directory(tmp_path) -> Path:
     locked.chmod(0o700)
 
 
-@pytest.mark.parametrize("pattern", ["*/a.root", "**/*.root", "*/*.root"])
+@pytest.mark.parametrize("pattern", ["*/a.root", "**/*.root", "*/*.root", "**", "**/a.root"])
 def test_patterns_name_directories_without_permission(locked_directory, pattern) -> None:
     resolved = resolve_local_source(str(locked_directory.parent / pattern))
     assert len(resolved.path) == 1
     assert resolved.unreadable == (str(locked_directory),)
     at = _app(locked_directory.parent / pattern)
     assert f"No permission to read: `{locked_directory}`" in _texts(at.warning)
+
+
+@pytest.mark.parametrize("mode", [0o400, 0o100])
+def test_listing_and_access_are_both_needed(locked_directory, mode) -> None:
+    locked_directory.chmod(mode)
+    parent = locked_directory.parent
+    assert resolve_local_source(str(parent / "*" / "*.root")).unreadable == (str(locked_directory),)
+    # A plain name does not need the directory listing.
+    plain = resolve_local_source(str(parent / "*" / "a.root"))
+    assert (len(plain.path), len(plain.unreadable)) == ((2, 0) if mode == 0o100 else (1, 1))
+
+
+def test_recursive_patterns_enter_linked_directories_once(tmp_path) -> None:
+    outside = tmp_path / "outside"
+    for path in ("data/x/a.root", "data/y/b.root", "outside/c.root", "data/.hidden/d.root"):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).touch()
+    # Two loops made glob follow exponentially many paths.
+    (tmp_path / "data" / "x" / "up").symlink_to("..")
+    (tmp_path / "data" / "y" / "up").symlink_to("..")
+    (tmp_path / "data" / "x" / "far").symlink_to(outside)
+    for pattern in ("**", "**/*.root", "**/**/*.root"):
+        resolved = resolve_local_source(str(tmp_path / "data" / pattern))
+        assert _names(resolved.path) == ["a.root", "c.root", "b.root"]
+        assert resolved.path[0] == str(tmp_path / "data" / "x" / "a.root")
+        assert (resolved.duplicates, resolved.unreadable) == ((), ())
+
+
+def test_patterns_agree_with_glob(tmp_path, monkeypatch) -> None:
+    for path in (
+        "a.root",
+        "b1.root",
+        "s/a.root",
+        "s/t/b2.root",
+        "s/.h/x.root",
+        ".c.root",
+        "S/é.root",
+    ):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).touch()
+    monkeypatch.chdir(tmp_path)
+    for pattern in (
+        "*.root", "**", "**/*.root", "**/b[0-9].root", "s/**/*.root", "?/*.root", "[!s]/*",
+        "s/../*.root", ".*.root", "./*.root", "*/t/*", "s/**/t/*.root", "**/s/a*",
+    ):  # fmt: skip
+        for prefix in ("", f"{tmp_path}{os.sep}"):
+            expected = {
+                os.path.abspath(match)
+                for match in glob.glob(prefix + pattern, recursive=True)
+                if os.path.isfile(match)
+            }
+            assert set(_resolve(prefix + pattern)) == expected, prefix + pattern
+
+
+def test_names_that_are_not_text_are_left_out_with_a_warning(tmp_path) -> None:
+    _write(tmp_path / "a.root", {"x": np.ones(2)})
+    invalid = os.path.join(os.fsencode(tmp_path), b"z\xff.root")
+    try:
+        with open(invalid, "wb"):
+            pass
+    except OSError:
+        pytest.skip("the file system only accepts valid names")
+    at = _app(tmp_path)
+    assert not at.exception
+    assert "Entries/events: **2**" in _texts(at.markdown)
+    assert "contain invalid characters" in _texts(at.warning)
+    (tmp_path / "a.root").unlink()
+    with pytest.raises(SourceUnavailableError, match="invalid characters"):
+        resolve_local_source(str(tmp_path))
+
+
+def test_equal_inodes_on_different_devices_are_different_files(tmp_path, monkeypatch) -> None:
+    paths = [str(tmp_path / name) for name in ("a.root", "b.root")]
+    devices = dict(zip(paths, (1, 2), strict=True))
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "stat", lambda path: SimpleNamespace(st_dev=devices[path], st_ino=7))
+        assert _without_duplicates(paths) == (tuple(paths), ())
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("/d/*.root", "`/d/*.root`"), ("a`b", "`` a`b ``"), ("z\udcff", "`z?`")],
+)
+def test_code_span_keeps_the_text(text, expected) -> None:
+    assert code_span(text) == expected
 
 
 def test_paths_without_permission_are_not_called_missing(locked_directory) -> None:
@@ -195,6 +284,9 @@ def test_source_version_follows_every_file_and_the_order(tmp_path) -> None:
     assert version != source_version(paths[:1])
     assert version != source_version(paths[::-1])
     Path(paths[1]).write_bytes(b"12")
+    assert version != source_version(paths)
+    version = source_version(paths)
+    os.utime(paths[1], ns=(1, 1))  # Same size, different time.
     assert version != source_version(paths)
 
 
@@ -272,7 +364,7 @@ def test_fields_that_differ_between_files_are_named_and_not_offered(tmp_path) ->
     assert schema.excluded == {
         "first": "missing in `b.root`",
         "second": "missing in `a.root`",
-        "y": "float64 in `a.root`, float32 in `b.root`",
+        "y": "float64 in `a.root`; float32 in `b.root`",
     }
 
 
@@ -296,7 +388,7 @@ def test_every_type_difference_excludes_the_field(tmp_path, first, second, types
         _write(tmp_path / f"{name}.root", {"x": np.ones(len(values)), "v": values}, "RNTuple")
     schema = root_io.get_file_set_schema(_resolve(str(tmp_path)), "Events")
     assert [field.name for field in schema.field_info] == ["x"]
-    assert schema.excluded["v"].startswith(f"{types[0]} in `a.root`, {types[1]}")
+    assert schema.excluded["v"].startswith(f"{types[0]} in `a.root`; {types[1]}")
 
 
 def test_missing_values_do_not_make_types_different(tmp_path) -> None:
@@ -360,16 +452,16 @@ def test_app_refuses_a_container_that_is_missing_in_a_file(tmp_path) -> None:
 
 
 def test_app_starts_with_a_shared_container_and_names_the_others(tmp_path) -> None:
-    for name, trees in (("a", ("Extra", "Events")), ("b", ("Events",))):
+    for name, trees in (("a", ("AExtra", "Events")), ("b", ("Events",))):
         with uproot.recreate(tmp_path / f"{name}.root") as file:
             for tree in trees:
                 file.mktree(tree, {"x": np.ones(3)})
     at = _app(tmp_path)
     container = next(item for item in at.selectbox if item.label == "Event container")
     assert container.value == "Events"
-    assert "Not in all files: `Extra` (missing in `b.root`)." in _texts(at.caption)
-    container.select("Extra").run()
-    assert "`Extra` cannot be read as one dataset" in _texts(at.error)
+    assert "Not in all files: `AExtra` (missing in `b.root`)." in _texts(at.caption)
+    container.select("AExtra").run()
+    assert "`AExtra` cannot be read as one dataset" in _texts(at.error)
 
 
 def test_app_names_an_unreadable_file(tree_directory) -> None:
@@ -444,8 +536,45 @@ def test_app_names_excluded_branches(tmp_path) -> None:
     at = _app(tmp_path)
     assert "1 branch is not offered" in _texts(at.warning)
     assert at.selectbox(key="x_branch").options == ["x"]
-    tables = [table.value for table in at.dataframe if "reason" in table.value]
-    assert tables[0]["reason"].tolist() == ["missing in `b.root`"]
+    assert "- `only_a`: missing in `b.root`" in _texts(at.sidebar.markdown)
+
+
+def test_reasons_count_the_files(tmp_path) -> None:
+    for index in range(6):
+        fields = {"x": np.ones(2), "t": np.ones(2, np.float32 if index % 2 else np.float64)}
+        if index == 0:
+            fields["rare"] = np.ones(2)
+        _write(tmp_path / f"{index}.root", fields)
+    assert root_io.get_file_set_schema(_resolve(str(tmp_path)), "Events").excluded == {
+        "rare": "missing in `1.root`, `2.root`, `3.root` and 2 more",
+        "t": "float64 in `0.root`, `2.root`, `4.root`; float32 in `1.root`, `3.root`, `5.root`",
+    }
+
+
+@pytest.mark.parametrize(
+    ("start", "stop", "covered"), [(0, 12, 1), (0, 13, 2), (12, 19, 1), (11, 19, 2), (18, 39, 2)]
+)
+def test_read_range_note_counts_the_covered_files(tree_directory, start, stop, covered) -> None:
+    at = _app(tree_directory)
+    next(item for item in at.number_input if item.label == "entry stop").set_value(stop).run()
+    next(item for item in at.number_input if item.label == "entry start").set_value(start).run()
+    assert f"The read range covers {covered} of 3 files." in _texts(at.caption)
+
+
+def test_app_survives_a_file_that_vanishes_during_a_run(tree_directory, monkeypatch) -> None:
+    from root_explorer.app import input as app_input
+
+    read_info = app_input.get_field_info
+
+    def vanishing(paths, name):
+        info = read_info(paths, name)
+        (tree_directory / "part_1.root").unlink()
+        return info
+
+    monkeypatch.setattr(app_input, "get_field_info", vanishing)
+    at = _app(tree_directory)
+    assert not at.exception
+    assert "part_1.root" in _texts(at.error)
 
 
 def test_a_single_match_behaves_like_the_file(root_path) -> None:
@@ -457,7 +586,7 @@ def test_a_single_match_behaves_like_the_file(root_path) -> None:
 
 def test_app_explains_a_pattern_without_matches(tmp_path) -> None:
     at = _app(tmp_path / "*.root")
-    assert _texts(at.error) == f"No ROOT files (*.root) match: {tmp_path / '*.root'}"
+    assert _texts(at.error) == f"No ROOT files (`*.root`) match: `{tmp_path / '*.root'}`"
 
 
 # --- Export -------------------------------------------------------------------------------

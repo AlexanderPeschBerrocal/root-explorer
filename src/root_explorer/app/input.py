@@ -28,6 +28,7 @@ from ..io.source import (
     ResolvedSource,
     SourcePath,
     SourceUnavailableError,
+    code_span,
     file_labels,
     is_remote_source,
     reload_source,
@@ -88,6 +89,8 @@ def render_data_input() -> RootFileContext:
         # Read, cache and export a local file under one absolute path, so that a
         # relative path typed in the box is not cached twice.
         source: SourcePath = local_absolute_path(resolved.path)
+        if len(source_files(source)) == 1:
+            source = source_files(source)[0]
         version = source_version(source)
     except SourceUnavailableError as exc:
         st.error(str(exc))
@@ -95,11 +98,8 @@ def render_data_input() -> RootFileContext:
     files = source_files(source)
     # The object browser shows one file; event data come from the whole source.
     root_path = files[0]
-    if not isinstance(source, str):
+    if not isinstance(resolved.path, str):
         _show_matched_files(files, resolved)
-        if len(files) == 1:
-            source = root_path
-            version = source_version(source)
     if is_remote_source(root_path) and st.button(
         "Reload source",
         key="reload_remote_source",
@@ -193,13 +193,13 @@ def render_data_input() -> RootFileContext:
         item_plural = "fields" if container_kind == "RNTuple" else "branches"
         with st.spinner(f"Reading {item_plural} of the selected {container_kind}…"):
             field_info = get_field_info(source, event_container_name)
+        if not isinstance(source, str):
+            _show_file_set_notes(
+                source, event_container_name, int(entry_start), int(entry_stop), item_plural
+            )
     except Exception as exc:
         return _without_event_data(
             root_path, catalogue, "unreadable_container", container_kind, exc, len(files)
-        )
-    if not isinstance(source, str):
-        _show_file_set_notes(
-            source, event_container_name, int(entry_start), int(entry_stop), item_plural
         )
     data_context = DataContext(
         root_path=source,
@@ -227,11 +227,17 @@ def _show_matched_files(files: tuple[str, ...], resolved: ResolvedSource) -> Non
             f"`{labels[0]}` … `{labels[-1]}`"
         )
     if resolved.duplicates:
-        names = _shortened(tuple(f"`{Path(path).name}`" for path in resolved.duplicates))
+        names = _shortened(tuple(code_span(Path(path).name) for path in resolved.duplicates))
         st.caption(f"Not read again, because they are links to files listed above: {names}.")
     if resolved.unreadable:
-        names = _shortened(tuple(f"`{path}`" for path in resolved.unreadable))
+        names = _shortened(tuple(map(code_span, resolved.unreadable)))
         st.warning(f"The dataset may be incomplete. No permission to read: {names}.")
+    if resolved.invalid:
+        names = _shortened(tuple(map(code_span, resolved.invalid)))
+        st.warning(
+            "The dataset is incomplete. These files are left out, because their names "
+            f"contain invalid characters: {names}."
+        )
 
 
 def _shortened(items: tuple[str, ...], limit: int = 3) -> str:
@@ -268,11 +274,12 @@ def _show_file_set_notes(
             else f"1 {'field' if item_plural == 'fields' else 'branch'} is not offered, "
             "because it is not the same in all files."
         )
-        with st.expander(f"Excluded {item_plural}"):
-            st.dataframe(
-                {"name": list(schema.excluded), "reason": list(schema.excluded.values())},
-                width="stretch",
-            )
+        # Wrapped text, because a table cuts the reasons off in the narrow sidebar.
+        with (
+            st.expander(f"Excluded {item_plural}"),
+            st.container(height=300 if len(schema.excluded) > 8 else "content"),
+        ):
+            st.markdown("\n".join(f"- `{name}`: {why}" for name, why in schema.excluded.items()))
 
 
 def _without_event_data(

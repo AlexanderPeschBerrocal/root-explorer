@@ -22,6 +22,7 @@ ordered tuple of paths, see :func:`resolve_local_source`; a single file stays a 
 
 from __future__ import annotations
 
+import fnmatch
 import glob
 import hashlib
 import os
@@ -65,17 +66,33 @@ def _natural_key(path: str) -> tuple[list[tuple[int, str]], str]:
     return [(int(part), "") if part.isdecimal() else (-1, part) for part in parts], path
 
 
+def code_span(text: str) -> str:
+    """Format a path or pattern so that Markdown shows it unchanged.
+
+    Without this, the asterisks of a pattern would be read as emphasis and disappear.
+    """
+
+    shown = text.encode("utf-8", "replace").decode().replace("\n", " ")
+    fence = "`"
+    while fence in shown:
+        fence += "`"
+    padding = " " if "`" in shown else ""
+    return f"{fence}{padding}{shown}{padding}{fence}"
+
+
 @dataclass(frozen=True)
 class ResolvedSource:
     """The files that an input names, and what the user should know about them.
 
     ``duplicates`` are matches that are links to another match and are not read again.
-    ``unreadable`` are directories that the pattern could not look into.
+    ``unreadable`` are directories that could not be searched, and ``invalid`` are
+    files whose path is not valid text, which neither Streamlit nor scripts can handle.
     """
 
     path: SourcePath
     duplicates: tuple[str, ...] = ()
     unreadable: tuple[str, ...] = ()
+    invalid: tuple[str, ...] = ()
 
 
 def resolve_local_source(text: str) -> ResolvedSource:
@@ -90,36 +107,147 @@ def resolve_local_source(text: str) -> ResolvedSource:
 
     try:
         is_directory = stat.S_ISDIR(os.stat(text).st_mode)
-        if is_directory:
-            os.scandir(text).close()
-        else:
+        if not is_directory:
             return ResolvedSource(text)
+        os.scandir(text).close()
     except (FileNotFoundError, NotADirectoryError, ValueError):
         if not glob.has_magic(text):
-            raise SourceUnavailableError(f"File does not exist: {text}") from None
+            raise SourceUnavailableError(f"File does not exist: {code_span(text)}") from None
         is_directory = False
     except OSError as exc:
         # A pattern can be longer than a file name may be, but not contain one.
         if isinstance(exc, PermissionError) or not glob.has_magic(text):
             reason = exc.strerror or type(exc).__name__
-            raise SourceUnavailableError(f"Cannot access {text}: {reason}.") from exc
+            raise SourceUnavailableError(f"Cannot access {code_span(text)}: {reason}.") from exc
         is_directory = False
-    pattern = os.path.join(glob.escape(text), "*") if is_directory else text
+    search = _PatternSearch()
+    found = search.files_in(text) if is_directory else search.expand(text)
     # A dangling link is kept, so that it is reported instead of silently dropped.
     matches = {
         os.path.abspath(match)
-        for match in glob.glob(pattern, recursive=True)
+        for match in found
         if match.casefold().endswith(".root") and not os.path.isdir(match)
     }
-    unreadable = () if is_directory else _unreadable_directories(pattern)
-    if not matches:
+    invalid = {match for match in matches if not _is_valid_text(match)}
+    unreadable = tuple(sorted(search.unreadable, key=_natural_key))
+    left_out = tuple(sorted(invalid, key=_natural_key))
+    if matches == invalid:
         where = "in directory" if is_directory else "match"
-        message = f"No ROOT files (*.root) {where}: {text}"
+        message = f"No ROOT files (`*.root`) {where}: {code_span(text)}"
         if unreadable:
-            message += f" (no permission to read: {', '.join(unreadable)})"
+            message += f" (no permission to read: {', '.join(map(code_span, unreadable))})"
+        if left_out:
+            message += f" (invalid characters in the name: {', '.join(map(code_span, left_out))})"
         raise SourceUnavailableError(message)
-    files, duplicates = _without_duplicates(sorted(matches, key=_natural_key))
-    return ResolvedSource(files, duplicates, unreadable)
+    files, duplicates = _without_duplicates(sorted(matches - invalid, key=_natural_key))
+    return ResolvedSource(files, duplicates, unreadable, left_out)
+
+
+def _is_valid_text(path: str) -> bool:
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+class _PatternSearch:
+    """Expand a wildcard pattern and remember directories that cannot be searched.
+
+    ``glob`` skips such directories silently, which would leave the dataset incomplete
+    unnoticed, and it follows links to parent directories again and again. Here, ``**``
+    follows links too, but enters every directory only once. As in ``glob``, wildcards
+    do not match hidden names.
+    """
+
+    def __init__(self) -> None:
+        self.unreadable: set[str] = set()
+
+    def expand(self, pattern: str) -> list[str]:
+        parts = Path(pattern).parts
+        paths = [""]
+        for index, part in enumerate(parts):
+            if part == "**":
+                paths = self._directories_below(paths)
+                if index == len(parts) - 1:
+                    return [file for path in paths for file in self.files_in(path)]
+            elif glob.has_magic(part):
+                paths = [
+                    os.path.join(path, entry.name)
+                    for path in paths
+                    for entry in self._entries(path)
+                    if fnmatch.fnmatchcase(entry.name, part)
+                    and (part.startswith(".") or not entry.name.startswith("."))
+                ]
+            else:
+                paths = [os.path.join(path, part) for path in paths if self._has(path, part)]
+        return paths
+
+    def files_in(self, directory: str) -> list[str]:
+        """Return the entries of a directory that are neither hidden nor directories."""
+
+        return [
+            os.path.join(directory, entry.name)
+            for entry in self._entries(directory)
+            if not entry.name.startswith(".") and not _is_directory(entry)
+        ]
+
+    def _entries(self, directory: str) -> list[os.DirEntry[str]]:
+        try:
+            with os.scandir(directory or ".") as entries:
+                found = list(entries)
+            if not os.access(directory or ".", os.X_OK):
+                raise PermissionError
+        except PermissionError:
+            self.unreadable.add(os.path.abspath(directory))
+            return []
+        except OSError:
+            return []  # Not a directory, or it has just been removed.
+        return found
+
+    def _has(self, directory: str, name: str) -> bool:
+        try:
+            os.lstat(os.path.join(directory, name))
+        except PermissionError:
+            self.unreadable.add(os.path.abspath(directory))
+            return False
+        except (OSError, ValueError):
+            return False
+        return True
+
+    def _directories_below(self, starts: list[str]) -> list[str]:
+        """Return the directories and all directories below them, each only once.
+
+        Links are followed last, so that files are found under their own path first.
+        """
+
+        seen: set[tuple[int, int]] = set()
+        found = []
+        pending = list(reversed(starts))
+        links: list[str] = []
+        while pending or links:
+            directory = pending.pop() if pending else links.pop(0)
+            try:
+                status = os.stat(directory or ".")
+            except OSError:
+                continue
+            identity = (status.st_dev, status.st_ino)
+            if identity in seen or not stat.S_ISDIR(status.st_mode):
+                continue
+            seen.add(identity)
+            found.append(directory)
+            for entry in self._entries(directory):
+                if not entry.name.startswith(".") and _is_directory(entry):
+                    target = links if entry.is_symlink() else pending
+                    target.append(os.path.join(directory, entry.name))
+        return found
+
+
+def _is_directory(entry: os.DirEntry[str]) -> bool:
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
 
 
 def _without_duplicates(paths: list[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -142,26 +270,6 @@ def _without_duplicates(paths: list[str]) -> tuple[tuple[str, ...], tuple[str, .
         tuple(path for path in paths if path in kept),
         tuple(path for path in paths if path not in kept),
     )
-
-
-def _unreadable_directories(pattern: str) -> tuple[str, ...]:
-    """Return directories that ``pattern`` leads to but may not be searched.
-
-    ``glob`` skips them silently, which would make the dataset incomplete unnoticed.
-    """
-
-    parts = Path(pattern).parts
-    found: set[str] = set()
-    for index in range(1, len(parts)):
-        # A wildcard needs the directory listing, a plain name only access to it.
-        needed = os.R_OK | os.X_OK if glob.has_magic(parts[index]) else os.X_OK
-        prefix = os.path.join(*parts[:index])
-        found.update(
-            os.path.abspath(match)
-            for match in glob.iglob(prefix, recursive=True)
-            if os.path.isdir(match) and not os.access(match, needed)
-        )
-    return tuple(sorted(found, key=_natural_key))
 
 
 def file_labels(paths: tuple[str, ...]) -> tuple[str, ...]:
@@ -197,7 +305,9 @@ def source_version(path: SourcePath) -> SourceVersion:
         status = os.stat(path)
     except OSError as exc:
         reason = exc.strerror or type(exc).__name__
-        raise SourceUnavailableError(f"Source is not available: {path} ({reason}).") from exc
+        raise SourceUnavailableError(
+            f"Source is not available: {code_span(path)} ({reason})."
+        ) from exc
     return ("local", str(Path(path).resolve()), status.st_mtime_ns, status.st_size)
 
 

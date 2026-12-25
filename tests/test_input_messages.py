@@ -181,5 +181,5 @@ def test_missing_file_is_still_reported(tmp_path) -> None:
     at = _app()
     at.text_input(key="root_path").input(f" {tmp_path / 'missing.root'} ").run()
     assert [error.value for error in at.sidebar.error] == [
-        f"File does not exist: {tmp_path / 'missing.root'}"
+        f"File does not exist: `{tmp_path / 'missing.root'}`"
     ]
