@@ -26,7 +26,9 @@ import glob
 import hashlib
 import os
 import re
+import stat
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 REMOTE_PREFIXES = ("root://", "http://", "https://")
@@ -63,7 +65,20 @@ def _natural_key(path: str) -> tuple[list[tuple[int, str]], str]:
     return [(int(part), "") if part.isdecimal() else (-1, part) for part in parts], path
 
 
-def resolve_local_source(text: str) -> SourcePath:
+@dataclass(frozen=True)
+class ResolvedSource:
+    """The files that an input names, and what the user should know about them.
+
+    ``duplicates`` are matches that are links to another match and are not read again.
+    ``unreadable`` are directories that the pattern could not look into.
+    """
+
+    path: SourcePath
+    duplicates: tuple[str, ...] = ()
+    unreadable: tuple[str, ...] = ()
+
+
+def resolve_local_source(text: str) -> ResolvedSource:
     """Return the ROOT file or files that a local path, directory or pattern names.
 
     An existing file is always taken literally, even if its name contains wildcard
@@ -73,27 +88,94 @@ def resolve_local_source(text: str) -> SourcePath:
     directories and patterns. The order is alphabetical, with numbers sorted by value.
     """
 
-    if os.path.isfile(text):
-        return text
-    if os.path.isdir(text):
-        pattern = os.path.join(glob.escape(text), "*")
-        empty = f"No ROOT files (*.root) in directory: {text}"
-    elif glob.has_magic(text):
-        pattern = text
-        empty = f"No ROOT files (*.root) match: {text}"
-    elif os.path.lexists(text) or os.path.exists(text):
-        return text
-    else:
-        raise SourceUnavailableError(f"File does not exist: {text}")
+    try:
+        is_directory = stat.S_ISDIR(os.stat(text).st_mode)
+        if is_directory:
+            os.scandir(text).close()
+        else:
+            return ResolvedSource(text)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        if not glob.has_magic(text):
+            raise SourceUnavailableError(f"File does not exist: {text}") from None
+        is_directory = False
+    except OSError as exc:
+        # A pattern can be longer than a file name may be, but not contain one.
+        if isinstance(exc, PermissionError) or not glob.has_magic(text):
+            reason = exc.strerror or type(exc).__name__
+            raise SourceUnavailableError(f"Cannot access {text}: {reason}.") from exc
+        is_directory = False
+    pattern = os.path.join(glob.escape(text), "*") if is_directory else text
     # A dangling link is kept, so that it is reported instead of silently dropped.
     matches = {
         os.path.abspath(match)
         for match in glob.glob(pattern, recursive=True)
         if match.casefold().endswith(".root") and not os.path.isdir(match)
     }
+    unreadable = () if is_directory else _unreadable_directories(pattern)
     if not matches:
-        raise SourceUnavailableError(empty)
-    return tuple(sorted(matches, key=_natural_key))
+        where = "in directory" if is_directory else "match"
+        message = f"No ROOT files (*.root) {where}: {text}"
+        if unreadable:
+            message += f" (no permission to read: {', '.join(unreadable)})"
+        raise SourceUnavailableError(message)
+    files, duplicates = _without_duplicates(sorted(matches, key=_natural_key))
+    return ResolvedSource(files, duplicates, unreadable)
+
+
+def _without_duplicates(paths: list[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Keep every physical file once, preferring its own name to that of a link."""
+
+    chosen: dict[object, str] = {}
+    for path in paths:
+        try:
+            status = os.stat(path)
+            identity: object = (status.st_dev, status.st_ino)
+        except OSError:
+            identity = path
+        if identity not in chosen or (
+            os.path.realpath(path) == path
+            and os.path.realpath(chosen[identity]) != chosen[identity]
+        ):
+            chosen[identity] = path
+    kept = set(chosen.values())
+    return (
+        tuple(path for path in paths if path in kept),
+        tuple(path for path in paths if path not in kept),
+    )
+
+
+def _unreadable_directories(pattern: str) -> tuple[str, ...]:
+    """Return directories that ``pattern`` leads to but may not be searched.
+
+    ``glob`` skips them silently, which would make the dataset incomplete unnoticed.
+    """
+
+    parts = Path(pattern).parts
+    found: set[str] = set()
+    for index in range(1, len(parts)):
+        # A wildcard needs the directory listing, a plain name only access to it.
+        needed = os.R_OK | os.X_OK if glob.has_magic(parts[index]) else os.X_OK
+        prefix = os.path.join(*parts[:index])
+        found.update(
+            os.path.abspath(match)
+            for match in glob.iglob(prefix, recursive=True)
+            if os.path.isdir(match) and not os.access(match, needed)
+        )
+    return tuple(sorted(found, key=_natural_key))
+
+
+def file_labels(paths: tuple[str, ...]) -> tuple[str, ...]:
+    """Return short names that tell the files apart.
+
+    These are the file names, or, if some of them are equal, the paths below the
+    directory that all files share.
+    """
+
+    names = tuple(os.path.basename(path) for path in paths)
+    if len(set(names)) == len(names):
+        return names
+    common = os.path.commonpath(paths)
+    return tuple(os.path.relpath(path, common) for path in paths)
 
 
 def source_version(path: SourcePath) -> SourceVersion:

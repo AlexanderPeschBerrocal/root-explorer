@@ -19,6 +19,7 @@ from root_explorer.analysis.ranking import compute_event_metric
 from root_explorer.io import root as root_io
 from root_explorer.io.source import (
     SourceUnavailableError,
+    file_labels,
     resolve_local_source,
     source_version,
 )
@@ -26,6 +27,10 @@ from root_explorer.io.source import (
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 COUNTS = (12, 0, 7, 20)
 TOTAL = sum(COUNTS)
+
+
+def _resolve(text: str) -> str | tuple[str, ...]:
+    return resolve_local_source(text).path
 
 
 def _write(path: Path, fields: dict[str, object], kind: str = "TTree") -> Path:
@@ -55,7 +60,7 @@ def dataset(tmp_path, request) -> tuple[tuple[str, ...], dict[str, ak.Array]]:
         name: ak.concatenate([ak.Array(part[name]) for part in parts if len(part[name])])
         for name in parts[0]
     }
-    paths = resolve_local_source(str(tmp_path / "data"))
+    paths = _resolve(str(tmp_path / "data"))
     assert isinstance(paths, tuple)
     return paths, expected
 
@@ -91,41 +96,94 @@ def test_directories_and_patterns_resolve_to_ordered_root_files(tmp_path) -> Non
     (tmp_path / "folder.root").mkdir()
 
     expected = ["f_2.root", "f_10.root", "g.ROOT"]
-    assert _names(resolve_local_source(str(tmp_path))) == expected
-    assert _names(resolve_local_source(f"{tmp_path}{os.sep}")) == expected
-    assert _names(resolve_local_source(str(tmp_path / "*"))) == expected
-    assert _names(resolve_local_source(str(tmp_path / "f_*.root"))) == expected[:2]
-    assert _names(resolve_local_source(str(tmp_path / "f_[2].root"))) == ["f_2.root"]
-    assert _names(resolve_local_source(str(tmp_path / "**" / "s*.root"))) == ["s.root"]
+    assert _names(_resolve(str(tmp_path))) == expected
+    assert _names(_resolve(f"{tmp_path}{os.sep}")) == expected
+    assert _names(_resolve(str(tmp_path / "*"))) == expected
+    assert _names(_resolve(str(tmp_path / "f_*.root"))) == expected[:2]
+    assert _names(_resolve(str(tmp_path / "f_[2].root"))) == ["f_2.root"]
+    assert _names(_resolve(str(tmp_path / "**" / "s*.root"))) == ["s.root"]
 
 
 def test_existing_files_are_taken_literally(tmp_path) -> None:
     path = tmp_path / "run[1]*.root"
     path.touch()
-    assert resolve_local_source(str(path)) == str(path)
+    assert _resolve(str(path)) == str(path)
     directory = tmp_path / "set[1]"
     directory.mkdir()
     (directory / "a.root").touch()
-    assert _names(resolve_local_source(str(directory))) == ["a.root"]
+    assert _names(_resolve(str(directory))) == ["a.root"]
 
 
 def test_inputs_without_root_files_are_explained(tmp_path) -> None:
     (tmp_path / "notes.txt").touch()
     with pytest.raises(SourceUnavailableError, match=r"No ROOT files .* in directory"):
-        resolve_local_source(str(tmp_path))
+        _resolve(str(tmp_path))
     with pytest.raises(SourceUnavailableError, match=r"No ROOT files .* match"):
-        resolve_local_source(str(tmp_path / "*.root"))
+        _resolve(str(tmp_path / "*.root"))
     with pytest.raises(SourceUnavailableError, match="File does not exist"):
-        resolve_local_source(str(tmp_path / "missing.root"))
+        _resolve(str(tmp_path / "missing.root"))
 
 
 def test_dangling_links_are_reported_instead_of_dropped(tmp_path) -> None:
     (tmp_path / "a.root").touch()
     (tmp_path / "b.root").symlink_to(tmp_path / "gone.root")
-    paths = resolve_local_source(str(tmp_path))
+    paths = _resolve(str(tmp_path))
     assert _names(paths) == ["a.root", "b.root"]
     with pytest.raises(SourceUnavailableError, match=r"b\.root"):
         source_version(paths)
+
+
+def test_links_to_another_match_are_read_once(tmp_path) -> None:
+    _write(tmp_path / "run1.root", {"x": np.ones(5)})
+    (tmp_path / "latest.root").symlink_to(tmp_path / "run1.root")
+    (tmp_path / "z.root").hardlink_to(tmp_path / "run1.root")
+    resolved = resolve_local_source(str(tmp_path))
+    assert _names(resolved.path) == ["run1.root"]
+    assert [Path(path).name for path in resolved.duplicates] == ["latest.root", "z.root"]
+    at = _app(tmp_path)
+    assert "Entries/events: **5**" in _texts(at.markdown)
+    assert "links to files listed above: `latest.root`, `z.root`" in _texts(at.caption)
+
+
+@pytest.fixture
+def locked_directory(tmp_path) -> Path:
+    if os.geteuid() == 0:
+        pytest.skip("root can read every directory")
+    for name in ("ok", "sub"):
+        _write(tmp_path / "data" / name / "a.root", {"x": np.ones(2)})
+    locked = tmp_path / "data" / "sub"
+    locked.chmod(0)
+    yield locked
+    locked.chmod(0o700)
+
+
+@pytest.mark.parametrize("pattern", ["*/a.root", "**/*.root", "*/*.root"])
+def test_patterns_name_directories_without_permission(locked_directory, pattern) -> None:
+    resolved = resolve_local_source(str(locked_directory.parent / pattern))
+    assert len(resolved.path) == 1
+    assert resolved.unreadable == (str(locked_directory),)
+    at = _app(locked_directory.parent / pattern)
+    assert f"No permission to read: `{locked_directory}`" in _texts(at.warning)
+
+
+def test_paths_without_permission_are_not_called_missing(locked_directory) -> None:
+    for name in ("", "a.root", "*.root"):
+        with pytest.raises(SourceUnavailableError, match=r"Cannot access .*Permission denied"):
+            resolve_local_source(str(locked_directory / name))
+    with pytest.raises(SourceUnavailableError, match="no permission to read"):
+        resolve_local_source(str(locked_directory.parent / "s*" / "a.root"))
+
+
+def test_files_with_equal_names_are_told_apart(tmp_path) -> None:
+    _write(tmp_path / "job_1" / "out.root", {"x": np.ones(2), "y": np.ones(2)})
+    _write(tmp_path / "job_2" / "out.root", {"x": np.ones(2)})
+    paths = _resolve(str(tmp_path / "*" / "out.root"))
+    assert file_labels(paths) == ("job_1/out.root", "job_2/out.root")
+    assert root_io.get_file_set_schema(paths, "Events").excluded == {
+        "y": "missing in `job_2/out.root`"
+    }
+    at = _app(tmp_path / "*" / "out.root")
+    assert "`job_1/out.root` … `job_2/out.root`" in _texts(at.caption)
 
 
 def test_source_version_follows_every_file_and_the_order(tmp_path) -> None:
@@ -208,21 +266,86 @@ def test_fields_that_differ_between_files_are_named_and_not_offered(tmp_path) ->
         tmp_path / "b.root",
         {"x": np.ones(2), "second": np.ones(2), "y": np.ones(2, dtype=np.float32)},
     )
-    paths = resolve_local_source(str(tmp_path))
+    paths = _resolve(str(tmp_path))
     schema = root_io.get_file_set_schema(paths, "Events")
     assert [field.name for field in schema.field_info] == ["x"]
     assert schema.excluded == {
         "first": "missing in `b.root`",
         "second": "missing in `a.root`",
-        "y": "scalar float64 in `a.root`, scalar float32 in `b.root`",
+        "y": "float64 in `a.root`, float32 in `b.root`",
     }
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "types"),
+    [
+        ([[1.0], [2.0]], [1.0, 2.0], ("var * float64", "float64")),
+        (np.ones((2, 2)), np.ones((2, 3)), ("2 * float64", "3 * float64")),
+        (np.ones(2, np.int32), np.ones(2, np.uint32), ("int32", "uint32")),
+        ([[[1.0]], [[2.0]]], [[[[1.0]]], [[[2.0]]]], ("var * var * float64", "var * var * var")),
+        (
+            ak.to_regular([[[1.0, 2.0]]], axis=2),
+            ak.to_regular([[[1.0, 2.0, 3.0]]], axis=2),
+            ("var * 2 * float64", "var * 3 * float64"),
+        ),
+    ],
+)
+def test_every_type_difference_excludes_the_field(tmp_path, first, second, types) -> None:
+    for name, values in (("a", first), ("b", second)):
+        values = values if isinstance(values, np.ndarray) else ak.Array(values)
+        _write(tmp_path / f"{name}.root", {"x": np.ones(len(values)), "v": values}, "RNTuple")
+    schema = root_io.get_file_set_schema(_resolve(str(tmp_path)), "Events")
+    assert [field.name for field in schema.field_info] == ["x"]
+    assert schema.excluded["v"].startswith(f"{types[0]} in `a.root`, {types[1]}")
+
+
+def test_missing_values_do_not_make_types_different(tmp_path) -> None:
+    _write(tmp_path / "a.root", {"v": ak.Array([1.0, None])}, "RNTuple")
+    _write(tmp_path / "b.root", {"v": np.array([3.0])}, "RNTuple")
+    paths = _resolve(str(tmp_path))
+    assert not root_io.get_file_set_schema(paths, "Events").excluded
+    assert root_io.read_field(paths, "Events", "v", 0, None).to_list() == [1.0, None, 3.0]
+
+
+def test_files_without_entries_do_not_exclude_branches(tmp_path) -> None:
+    _write(tmp_path / "a.root", {"other": np.ones(0)})
+    _write(tmp_path / "b.root", {"x": np.ones(2)})
+    paths = _resolve(str(tmp_path))
+    schema = root_io.get_file_set_schema(paths, "Events")
+    assert [field.name for field in schema.field_info] == ["x"]
+    assert (schema.excluded, schema.empty_files) == ({}, ("a.root",))
+    assert root_io.read_field(paths, "Events", "x", 0, None).to_list() == [1.0, 1.0]
+    assert len(root_io.read_field(paths, "Events", "x", 0, 0)) == 0
+    assert "Without entries, so their branches are not compared: `a.root`" in _texts(
+        _app(tmp_path).caption
+    )
+
+
+def test_read_errors_name_the_file_and_its_position(tree_directory, monkeypatch) -> None:
+    paths = _resolve(str(tree_directory))
+    root_io.get_entry_count(paths, "Events")
+    open_source = root_io.open_uproot_source
+
+    def failing_open(path):
+        if path.endswith("part_1.root"):
+            raise OSError("disk error")
+        return open_source(path)
+
+    monkeypatch.setattr(root_io, "open_uproot_source", failing_open)
+    expected = "File `part_1.root`, whose entry 0 is entry 12 of the dataset: "
+    with pytest.raises(root_io.FieldReadError, match=expected) as error:
+        root_io.read_field(paths, "Events", "event", 0, None)
+    assert "(entries 0-6): disk error" in str(error.value)
+    assert str(error.value.__cause__) == "disk error"
+    with pytest.raises(root_io.FieldReadError, match=expected):
+        root_io.read_event_field(paths, "Events", "event", 14)
 
 
 def test_containers_name_the_files_that_lack_them(tmp_path) -> None:
     _write(tmp_path / "a.root", {"x": np.ones(2)})
     _write(tmp_path / "b.root", {"x": np.ones(2)}, "RNTuple")
     _generate_object_only_root(tmp_path / "c.root")
-    (container,) = root_io.get_container_availability(resolve_local_source(str(tmp_path)))
+    (container,) = root_io.get_container_availability(_resolve(str(tmp_path)))
     assert container.info.path == "Events"
     assert container.problems == ("RNTuple in `b.root`", "missing in `c.root`")
 
@@ -300,6 +423,18 @@ def test_app_follows_added_files(tree_directory) -> None:
     at.run()
     assert "Matched **4** ROOT files" in _texts(at.caption)
     assert "Entries/events: **44**" in _texts(at.markdown)
+    assert "plot_result" not in at.session_state
+
+
+def test_app_discards_plots_when_a_file_is_replaced(tree_directory) -> None:
+    at = _app(tree_directory)
+    at.button(key="plot_make").click().run()
+    assert "plot_result" in at.session_state
+    # The number of entries and the file names stay the same.
+    path = _write(tree_directory / "part_1.root", _fields(7, 9))
+    os.utime(path, ns=(1, 1))
+    at.run()
+    assert "Entries/events: **39**" in _texts(at.markdown)
     assert "plot_result" not in at.session_state
 
 

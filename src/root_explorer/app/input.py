@@ -25,8 +25,10 @@ from ..io.root import (
     read_error_reason,
 )
 from ..io.source import (
+    ResolvedSource,
     SourcePath,
     SourceUnavailableError,
+    file_labels,
     is_remote_source,
     reload_source,
     resolve_local_source,
@@ -79,13 +81,13 @@ def render_data_input() -> RootFileContext:
         st.info("Provide a ROOT file to begin.")
         st.stop()
 
-    source: SourcePath = root_path
+    resolved = ResolvedSource(root_path)
     try:
         if not is_remote_source(root_path):
-            source = resolve_local_source(root_path)
+            resolved = resolve_local_source(root_path)
         # Read, cache and export a local file under one absolute path, so that a
         # relative path typed in the box is not cached twice.
-        source = local_absolute_path(source)
+        source: SourcePath = local_absolute_path(resolved.path)
         version = source_version(source)
     except SourceUnavailableError as exc:
         st.error(str(exc))
@@ -94,7 +96,7 @@ def render_data_input() -> RootFileContext:
     # The object browser shows one file; event data come from the whole source.
     root_path = files[0]
     if not isinstance(source, str):
-        st.caption(_matched_files_caption(files))
+        _show_matched_files(files, resolved)
         if len(files) == 1:
             source = root_path
             version = source_version(source)
@@ -213,13 +215,23 @@ def render_data_input() -> RootFileContext:
     return RootFileContext(root_path, catalogue, data=data_context, n_files=len(files))
 
 
-def _matched_files_caption(files: tuple[str, ...]) -> str:
-    """Report how many files a directory or pattern matched, and their order."""
+def _show_matched_files(files: tuple[str, ...], resolved: ResolvedSource) -> None:
+    """Report which files a directory or pattern matched, and what was left out."""
 
-    first, last = Path(files[0]).name, Path(files[-1]).name
+    labels = file_labels(files)
     if len(files) == 1:
-        return f"Matched **1** ROOT file: `{first}`"
-    return f"Matched **{len(files):,}** ROOT files, read in this order: `{first}` … `{last}`"
+        st.caption(f"Matched **1** ROOT file: `{labels[0]}`")
+    else:
+        st.caption(
+            f"Matched **{len(files):,}** ROOT files, read in this order: "
+            f"`{labels[0]}` … `{labels[-1]}`"
+        )
+    if resolved.duplicates:
+        names = _shortened(tuple(f"`{Path(path).name}`" for path in resolved.duplicates))
+        st.caption(f"Not read again, because they are links to files listed above: {names}.")
+    if resolved.unreadable:
+        names = _shortened(tuple(f"`{path}`" for path in resolved.unreadable))
+        st.warning(f"The dataset may be incomplete. No permission to read: {names}.")
 
 
 def _shortened(items: tuple[str, ...], limit: int = 3) -> str:
@@ -245,6 +257,9 @@ def _show_file_set_notes(
         for stop, count in zip(stops, schema.entry_counts, strict=True)
     )
     st.caption(f"The read range covers {covered:,} of {len(paths):,} files.")
+    if schema.empty_files:
+        names = _shortened(tuple(f"`{label}`" for label in schema.empty_files))
+        st.caption(f"Without entries, so their {item_plural} are not compared: {names}.")
     if schema.excluded:
         st.warning(
             f"{len(schema.excluded):,} {item_plural} are not offered, because they are not "

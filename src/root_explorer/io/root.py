@@ -25,7 +25,7 @@ from ..models import (
     RootObjectInfo,
     RootObjectKind,
 )
-from .source import SourcePath, SourceVersion, is_remote_source, source_version
+from .source import SourcePath, SourceVersion, file_labels, is_remote_source, source_version
 
 _ROOT_LEAFLIST_RE = re.compile(r"(?:[^:/]+(?:\[[^\]]+\])*/[BbSsIiFfDdLlOoGgCc](?::|$))+")
 
@@ -553,6 +553,32 @@ def _fallback_field_structure(
     return "unknown", "unknown", ()
 
 
+def form_value_type(form: ak.forms.Form) -> str:
+    """Return the complete type of a form, ignoring whether values can be missing.
+
+    Unlike ``classify_field_form``, this keeps the nesting depth, all fixed sizes and
+    the record fields, which must agree before arrays are concatenated.
+    """
+
+    if _form_is_string(form):
+        return "string"
+    if isinstance(form, ak.forms.NumpyForm):
+        return "".join(f"{size} * " for size in form.inner_shape) + str(form.primitive)
+    if isinstance(form, ak.forms.RegularForm):
+        return f"{form.size} * {form_value_type(form.content)}"
+    if isinstance(form, (ak.forms.ListForm, ak.forms.ListOffsetForm)):
+        return f"var * {form_value_type(form.content)}"
+    if isinstance(form, ak.forms.RecordForm):
+        contents = [form_value_type(content) for content in form.contents]
+        names = form.fields
+        return "{" + ", ".join(f"{n}: {c}" for n, c in zip(names, contents, strict=True)) + "}"
+    if isinstance(form, ak.forms.UnionForm):
+        return "union[" + ", ".join(form_value_type(content) for content in form.contents) + "]"
+    if hasattr(form, "content"):
+        return form_value_type(form.content)  # option and indexed forms
+    return type(form).__name__
+
+
 def field_structure_metadata(
     field_object: Any, typename: str
 ) -> tuple[FieldStructure, str, tuple[int, ...]]:
@@ -602,12 +628,15 @@ def container_field_info(container: Any) -> list[FieldInfo]:
         structure: FieldStructure = "unknown"
         dtype = "unknown"
         fixed_shape: tuple[int, ...] = ()
+        value_type = ""
         try:
             field_object = container[name]
             typename = str(typenames.get(name, getattr(field_object, "typename", "unknown")))
             interpretation = str(getattr(field_object, "interpretation", "RField"))
             description = source_field_description(field_object, name)
             structure, dtype, fixed_shape = field_structure_metadata(field_object, typename)
+            form = _source_field_form(field_object)
+            value_type = form_value_type(form) if form is not None else ""
         except Exception:
             typename = "unknown"
             interpretation = "unknown"
@@ -623,6 +652,7 @@ def container_field_info(container: Any) -> list[FieldInfo]:
                 structure,
                 dtype,
                 fixed_shape,
+                value_type,
             )
         )
     return info
@@ -633,13 +663,13 @@ class FileSetError(OSError):
 
 
 @contextmanager
-def _file_set_errors(path: str) -> Iterator[None]:
+def _file_set_errors(label: str) -> Iterator[None]:
     """Name the file whose metadata cannot be read."""
 
     try:
         yield
     except Exception as exc:
-        raise FileSetError(f"`{_source_name(path)}`: {read_error_reason(exc)}") from exc
+        raise FileSetError(f"`{label}`: {read_error_reason(exc)}") from exc
 
 
 def get_container_availability(paths: tuple[str, ...]) -> tuple[EventContainerAvailability, ...]:
@@ -654,9 +684,10 @@ def _cached_container_availability(
 ) -> tuple[EventContainerAvailability, ...]:
     """Cached implementation; ``version`` only keys the cache (see ``io.source``)."""
 
+    labels = file_labels(paths)
     per_file: list[dict[str, RootObjectInfo]] = []
-    for path in paths:
-        with _file_set_errors(path), open_uproot_source(path) as root_file:
+    for path, label in zip(paths, labels, strict=True):
+        with _file_set_errors(label), open_uproot_source(path) as root_file:
             infos = event_container_infos(build_root_catalogue(root_file))
         per_file.append({info.path: info for info in infos})
     first_seen: dict[str, RootObjectInfo] = {}
@@ -666,13 +697,13 @@ def _cached_container_availability(
     result = []
     for name, info in first_seen.items():
         problems = []
-        for path, containers in zip(paths, per_file, strict=True):
+        for label, containers in zip(labels, per_file, strict=True):
             other = containers.get(name)
             if other is None:
-                problems.append(f"missing in `{_source_name(path)}`")
+                problems.append(f"missing in `{label}`")
             elif other.kind != info.kind:
                 kind = event_container_kind_from_info(other)
-                problems.append(f"{kind} in `{_source_name(path)}`")
+                problems.append(f"{kind} in `{label}`")
         result.append(EventContainerAvailability(info, tuple(problems)))
     return tuple(result)
 
@@ -690,48 +721,51 @@ def _cached_file_set_schema(
     """Cached implementation; ``version`` only keys the cache (see ``io.source``)."""
 
     counts: list[int] = []
+    empty_files: list[str] = []
+    empty_fields: list[FieldInfo] = []
+    first_label: str | None = None
     # The first file with a field defines the type that the other files must share.
     reference: dict[str, tuple[FieldInfo, str]] = {}
     excluded: dict[str, str] = {}
-    for index, path in enumerate(paths):
-        with _file_set_errors(path), open_uproot_source(path) as root_file:
+    for path, label in zip(paths, file_labels(paths), strict=True):
+        with _file_set_errors(label), open_uproot_source(path) as root_file:
             container = root_file[container_name]
             counts.append(int(container.num_entries))
-            fields = {field.name: field for field in container_field_info(container)}
+            field_info = container_field_info(container)
+        if counts[-1] == 0:
+            empty_files.append(label)
+            empty_fields = empty_fields or field_info
+            continue
+        fields = {field.name: field for field in field_info}
         for name in reference.keys() - fields.keys():
-            excluded.setdefault(name, f"missing in `{_source_name(path)}`")
+            excluded.setdefault(name, f"missing in `{label}`")
         for name, field in fields.items():
             if name not in reference:
-                reference[name] = (field, path)
-                if index:
-                    excluded.setdefault(name, f"missing in `{_source_name(paths[0])}`")
+                reference[name] = (field, label)
+                if first_label is not None:
+                    excluded.setdefault(name, f"missing in `{first_label}`")
                 continue
-            expected, expected_path = reference[name]
+            expected, expected_label = reference[name]
             if _field_type(field) != _field_type(expected):
                 excluded.setdefault(
                     name,
-                    f"{_field_type_label(expected)} in `{_source_name(expected_path)}`, "
-                    f"{_field_type_label(field)} in `{_source_name(path)}`",
+                    f"{_field_type(expected)} in `{expected_label}`, "
+                    f"{_field_type(field)} in `{label}`",
                 )
+        first_label = first_label or label
     return FileSetSchema(
         entry_counts=tuple(counts),
-        field_info=[field for name, (field, _) in reference.items() if name not in excluded],
+        field_info=[field for name, (field, _) in reference.items() if name not in excluded]
+        or ([] if reference else empty_fields),
         excluded=dict(sorted(excluded.items())),
+        empty_files=tuple(empty_files),
     )
 
 
-def _field_type(field: FieldInfo) -> tuple[Any, ...]:
+def _field_type(field: FieldInfo) -> str:
     """Return what must agree before a field of several files can be concatenated."""
 
-    known = field.structure != "unknown" and field.dtype != "unknown"
-    # Type names spell equal types differently, so they only decide without metadata.
-    return (field.structure, field.dtype, field.fixed_shape, None if known else field.typename)
-
-
-def _field_type_label(field: FieldInfo) -> str:
-    shape = "".join(f"[{size}]" for size in field.fixed_shape)
-    known = field.dtype if field.dtype != "unknown" else field.typename
-    return f"{field.structure} {known}{shape}"
+    return field.value_type or field.typename
 
 
 def file_entry_counts(paths: tuple[str, ...], container_name: str) -> Iterable[int]:
@@ -793,6 +827,19 @@ def _entry_range(entry_start: int, entry_stop: int | None) -> str:
     return f"entries {entry_start}-{entry_stop - 1}"
 
 
+@contextmanager
+def _dataset_position(paths: tuple[str, ...], path: str, offset: int) -> Iterator[None]:
+    """Say which file a failed read concerns, and where its entries are in the dataset."""
+
+    try:
+        yield
+    except FieldReadError as exc:
+        label = file_labels(paths)[paths.index(path)]
+        raise FieldReadError(
+            f"File `{label}`, whose entry 0 is entry {offset} of the dataset: {exc}"
+        ) from exc.__cause__
+
+
 def _read_field_of_files(
     paths: tuple[str, ...],
     container_name: str,
@@ -804,17 +851,21 @@ def _read_field_of_files(
 
     parts = []
     offset = 0
+    typed_path = paths[0]
     for path, count in zip(paths, file_entry_counts(paths, container_name), strict=True):
+        if count and offset == 0:
+            typed_path = path  # A file without entries may lack the field.
         start = max(entry_start - offset, 0)
         stop = count if entry_stop is None else min(entry_stop - offset, count)
         if start < stop:
-            parts.append(read_field_uncached(path, container_name, field_name, start, stop))
+            with _dataset_position(paths, path, offset):
+                parts.append(read_field_uncached(path, container_name, field_name, start, stop))
         offset += count
-        if entry_stop is not None and offset >= entry_stop:
+        if entry_stop is not None and offset > 0 and offset >= entry_stop:
             break
     if not parts:
         # An empty range still has the type of the field.
-        return read_field_uncached(paths[0], container_name, field_name, 0, 0)
+        return read_field_uncached(typed_path, container_name, field_name, 0, 0)
     return parts[0] if len(parts) == 1 else ak.concatenate(parts)
 
 
@@ -892,7 +943,8 @@ def read_event_range_uncached(
 
     if not isinstance(path, str):
         file, entry = locate_event(path, container_name, event_index)
-        return read_event_range_uncached(file, container_name, field_name, entry)
+        with _dataset_position(path, file, event_index - entry):
+            return read_event_range_uncached(file, container_name, field_name, entry)
     container = None
     try:
         with open_uproot_source(path) as f:

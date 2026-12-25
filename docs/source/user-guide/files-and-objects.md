@@ -37,7 +37,9 @@ one dataset, without merging them:
 - `/data/my-sample/run_*.root` reads the files that match. `**` matches any number of
   directories, for example `/data/**/*.root`.
 
-Files that do not end in `.root` and hidden files are ignored. The sidebar reports how
+Files that do not end in `.root` and hidden files are ignored. A file that is matched
+several times through links is read once, and the sidebar names the links. Directories
+that a pattern cannot search for lack of permission are named in a warning. The sidebar reports how
 many files matched. They are read in alphabetical order, with numbers sorted by value,
 so `f_2.root` comes before `f_10.root`. Entry numbers continue across the files; this
 applies to the read range, cuts, event inspection and rankings. With many files, the
@@ -48,7 +50,9 @@ The files must fit together:
 - An event container that is missing in some files, or stored as a TTree in one and as
   an RNTuple in another, cannot be read. A message names these files.
 - Branches or fields that are missing in some files or have a different type are not
-  offered. A note in the sidebar lists them with the reason.
+  offered. A note in the sidebar lists them with the reason. Files without entries are
+  not compared, because outputs without selected events often lack branches; the
+  sidebar names them.
 - A file that cannot be read stops the input with a message that names it.
 
 All files are treated as one sample. They are **not** scaled relative to each other, so

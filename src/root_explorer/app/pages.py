@@ -36,8 +36,7 @@ def render_field_browser(context: DataContext) -> None:
             for field in context.field_info
         ]
     ).rename(columns={"name": item_name, "field": f"{item_name} member"})
-    if "fixed_shape" in dataframe:
-        dataframe = dataframe.drop(columns="fixed_shape")
+    dataframe = dataframe.drop(columns=["fixed_shape", "value_type"], errors="ignore")
     if "description" in dataframe:
         if dataframe["description"].notna().any():
             dataframe["description"] = dataframe["description"].fillna("")
