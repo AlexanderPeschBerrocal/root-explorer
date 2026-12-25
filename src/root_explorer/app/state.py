@@ -5,15 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ..io.source import SourceVersion
+from ..io.source import SourcePath, SourceVersion
 from ..models import FieldInfo, RootObjectInfo
 
 
 @dataclass(frozen=True)
 class DataContext:
-    """The selected ROOT event data and entry range for one Streamlit rerun."""
+    """The selected ROOT event data and entry range for one Streamlit rerun.
 
-    root_path: str
+    ``root_path`` is a tuple if several files are read as one dataset.
+    """
+
+    root_path: SourcePath
     event_container_name: str
     n_entries: int
     entry_start: int
@@ -52,11 +55,13 @@ class RootFileContext:
 
     ``data`` is ``None`` whenever the file offers no usable event data; the
     catalogue remains available so the ROOT object browser can still be shown.
+    For several files, path and catalogue are those of the first one.
     """
 
     root_path: str
     catalogue: tuple[RootObjectInfo, ...]
     data: DataContext | None
+    n_files: int = 1
 
 
 @dataclass(frozen=True)

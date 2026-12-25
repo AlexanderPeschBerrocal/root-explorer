@@ -82,9 +82,9 @@ colouring, an event-level value, including a per-event reduction such as
 `N(Muon_pt)` or `sum(Jet_pt)`, is repeated for the objects of its event, while an
 object-level colour field must match the plotted collection. Non-finite colours
 exclude their observations: colouring by a mean, max, min or nth object hides the
-objects of events whose collection is empty or too short, and a caption below the
-colour selector points this out. Prefer multiplicity or sum when every object
-should stay visible. Colour limits clip the colour mapping rather than
+objects of events whose collection is empty, has only missing values or is too
+short, and a caption below the colour selector points this out. Prefer multiplicity
+or sum when every object should stay visible. Colour limits clip the colour mapping rather than
 remove points: values outside the limits use the end colours.
 If only one colour limit is entered for a 2D or 3D scatter plot, the other
 endpoint comes from the minimum or maximum of all selected colour values, also

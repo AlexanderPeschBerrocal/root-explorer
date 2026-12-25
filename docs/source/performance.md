@@ -15,11 +15,21 @@ server resources.
   Treat any scatter sample as a visualisation, not necessarily the full dataset.
 - For GDML, reduce parsed and drawn vertices and omit unneeded volumes.
 
+## Many files
+
+For a directory or pattern, every file is opened to compare the contents. The
+time grows with the number of files and branches: about 0.6 s per file was measured
+for a tree with 2,300 branches on a local disk, and trees with fewer branches are
+faster. The result is cached until a file changes. After that, only the files that
+the read range covers are opened, once for each branch that is read.
+
 ## Caching and changed files
 
 ROOT Explorer caches file catalogues, field metadata, read data, event rankings
 and parsed GDML geometry so that repeated interactions stay fast. Cache entries
 for **local files** are tied to the file's path, modification time and size.
+For a directory or pattern, added and removed files are noticed as well. The search is
+therefore repeated on every interaction; avoid `**` above very large directory trees.
 If a ROOT or GDML file is regenerated or replaced at the same path, the next
 interaction reads it again automatically, and plots and rankings created from
 the previous version are discarded; no restart is needed. If a file disappears
@@ -51,10 +61,7 @@ lists all open bugs.
 | Situation | Effect | Workaround / tracking |
 | --- | --- | --- |
 | GDML uses expressions, unsupported solids or placement constructs | Geometry may be simplified or omitted; parser warnings identify supported checks but do not establish complete fidelity | Check the [GDML support table](user-guide/geometry.md#supported-gdml-subset) and compare with a trusted viewer. [#116](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/116) |
-| A stored `TProfile` or `TProfile2D` uses a non-default error mode (`s`, `i` or `g`) | Error bars always show the error on the mean, so they differ from those in ROOT | Compare the errors with ROOT. [#165](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/165) |
 | A stored histogram has text bin labels, for example a cutflow | Numeric ticks replace the labels, and fits against the bin number are still offered; a histogram with labels on only some bins may fail to open | Read the labels in ROOT or uproot, and do not fit such histograms. [#167](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/167) |
-| A collection contains a stored `NaN` value | **Sum per event** and **Mean per event** exclude the whole event, whereas **Max per event** and **Min per event** skip only the `NaN` | Do not compare these reductions event by event for such collections. [#197](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/197) |
-| **Multiplicity per event** is used on an optional RNTuple field with a single value per event | A missing value counts as 1 | Use the direct field values, which exclude missing entries. [#197](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/197) |
 
 ## Local and hosted constraints
 

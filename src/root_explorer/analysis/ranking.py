@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from ..io.root import read_field
-from ..io.source import SourceVersion, source_version
+from ..io.source import SourcePath, SourceVersion, source_version
 from .arrays import (
     multiplicity_per_event,
     require_scalar_collection,
@@ -18,7 +18,7 @@ from .arrays import (
 
 
 def compute_event_metric(
-    path: str,
+    path: SourcePath,
     tree_name: str,
     branch: str,
     mode: str,
@@ -44,7 +44,7 @@ def compute_event_metric(
 
 @st.cache_data(show_spinner="Computing event ranking…", max_entries=32)
 def _cached_event_metric(
-    path: str,
+    path: SourcePath,
     version: SourceVersion,
     tree_name: str,
     branch: str,
@@ -69,6 +69,8 @@ def _cached_event_metric(
             is_jagged = False
 
         if is_jagged:
+            # Skip stored NaN values in every measure, as in reduce_per_event().
+            vals = ak.nan_to_none(vals)
             if mode == "sum":
                 reduced = ak.sum(vals, axis=1)
             elif mode == "mean":

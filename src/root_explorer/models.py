@@ -76,6 +76,8 @@ class FieldInfo:
     structure: FieldStructure = "unknown"
     dtype: str = "unknown"
     fixed_shape: tuple[int, ...] = ()
+    # Full type without optionality, e.g. ``var * var * float64``; empty if unknown.
+    value_type: str = ""
 
 
 @dataclass(frozen=True)
@@ -91,3 +93,31 @@ class VariableSpec:
     branch_d: str | None = None
     label: str = ""
     longitudinal_kind: str = "eta"
+
+
+@dataclass(frozen=True)
+class EventContainerAvailability:
+    """An event container of a multi-file dataset and the files that lack it.
+
+    ``problems`` describes every file in which the container is missing or has
+    another storage type. The container can only be read if there are none.
+    """
+
+    info: RootObjectInfo
+    problems: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class FileSetSchema:
+    """What the files of a multi-file dataset have in common for one event container.
+
+    ``excluded`` maps each field that is missing or has another type in some files to
+    the reason, so the application can name it instead of dropping it silently.
+    ``empty_files`` have no entries; their fields are not compared, because outputs
+    without selected events often lack them.
+    """
+
+    entry_counts: tuple[int, ...]
+    field_info: list[FieldInfo]
+    excluded: dict[str, str]
+    empty_files: tuple[str, ...] = ()

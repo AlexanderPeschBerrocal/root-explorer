@@ -17,6 +17,7 @@ from ..io.root import (
     read_field,
     read_field_uncached,
 )
+from ..io.source import SourcePath
 from ..models import VariableSpec
 
 
@@ -187,9 +188,9 @@ def multiplicity_per_event(arr: Any) -> np.ndarray:
         counts = ak.fill_none(ak.num(arr, axis=1), np.nan)
         return np.asarray(ak.to_numpy(counts)).astype(float)
     except Exception:
-        # Scalar event-level branch: multiplicity is one value per event.
+        # Scalar event-level branch: one value per event, or none if it is missing.
         try:
-            return np.ones(len(arr), dtype=float)
+            return np.where(ak.to_numpy(ak.is_none(arr)), np.nan, 1.0)
         except Exception:
             return np.array([], dtype=float)
 
@@ -218,7 +219,8 @@ def nth_per_event(arr: Any, index: int) -> np.ndarray:
 def reduce_per_event(arr: Any, mode: str) -> np.ndarray:
     require_scalar_collection(arr, f"{mode} per event")
     try:
-        values = ak.values_astype(arr, np.float64)
+        # A stored NaN counts as a missing value; only the multiplicity includes it.
+        values = ak.nan_to_none(ak.values_astype(arr, np.float64))
         if mode == "sum":
             out = ak.sum(values, axis=1)
         elif mode == "mean":
@@ -230,8 +232,7 @@ def reduce_per_event(arr: Any, mode: str) -> np.ndarray:
         else:
             raise ValueError(mode)
         # Reductions skip missing values inside a collection; a missing collection
-        # gives a missing (NaN) result instead of being treated as empty. NaN
-        # values propagate through sum and mean but are skipped by max and min.
+        # gives a missing (NaN) result instead of being treated as empty.
         return np.asarray(ak.to_numpy(ak.fill_none(out, np.nan))).astype(float)
     except Exception:
         return safe_float_array(to_numpy_flat(arr))
@@ -251,7 +252,7 @@ def delta_phi(phi1: np.ndarray, phi2: np.ndarray) -> np.ndarray:
 
 
 def read_for_scope(
-    path: str,
+    path: SourcePath,
     tree_name: str,
     branch: str,
     entry_start: int,
@@ -264,7 +265,7 @@ def read_for_scope(
 
 
 def read_for_scope_uncached(
-    path: str,
+    path: SourcePath,
     tree_name: str,
     branch: str,
     entry_start: int,
@@ -279,7 +280,7 @@ def read_for_scope_uncached(
 
 
 def read_per_event_input(
-    path: str,
+    path: SourcePath,
     tree_name: str,
     branch: str,
     entry_start: int,
@@ -294,7 +295,7 @@ def read_per_event_input(
 
 
 def read_per_event_input_uncached(
-    path: str,
+    path: SourcePath,
     tree_name: str,
     branch: str,
     entry_start: int,
@@ -315,7 +316,7 @@ __standalone_source_overrides__ = {
 
 
 def branch_values(
-    path: str,
+    path: SourcePath,
     tree_name: str,
     branch: str,
     entry_start: int,
@@ -492,7 +493,7 @@ def validate_event_counts(
 
 def variable_counts_per_event(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -533,7 +534,7 @@ def weight_is_per_event_array(arr: Any, event_index: int | None) -> bool:
 
 
 def histogram_weights_for_values(
-    path: str,
+    path: SourcePath,
     tree_name: str,
     weight_branch: str,
     reference_spec: VariableSpec,
@@ -608,7 +609,7 @@ def histogram_weights_for_values(
 
 def variable_is_event_level_array(
     spec: VariableSpec,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -634,7 +635,7 @@ def variable_is_event_level_array(
 
 def validate_variable_event_shapes(
     specs: Sequence[VariableSpec],
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -677,7 +678,7 @@ def validate_variable_event_shapes(
 
 def read_aligned_branch_values(
     branches: Sequence[str],
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -709,7 +710,7 @@ def values_for_reference_shape(
     values: np.ndarray,
     reference_spec: VariableSpec,
     value_count: int,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -755,7 +756,7 @@ def variable_values_for_values(
     spec: VariableSpec,
     reference_spec: VariableSpec,
     value_count: int,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -787,7 +788,7 @@ def align_variable_values_to_reference(
     spec: VariableSpec,
     reference_spec: VariableSpec,
     value_count: int,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,
@@ -849,7 +850,7 @@ def cut_values_for_values(
     spec: VariableSpec,
     reference_spec: VariableSpec,
     value_count: int,
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,

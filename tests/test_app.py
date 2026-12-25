@@ -253,7 +253,7 @@ def test_app_shows_invalid_path_error() -> None:
     at.text_input(key="root_path").input("/not/a/real/file.root").run()
 
     assert not at.exception
-    assert at.error[0].value == "File does not exist: /not/a/real/file.root"
+    assert at.error[0].value == "File does not exist: `/not/a/real/file.root`"
 
 
 def _load_root_file(at: AppTest, root_path) -> AppTest:
@@ -935,7 +935,11 @@ def test_profile_open_action_from_browser(target, classname, dimension) -> None:
     result = at.session_state["root_histogram_result"]
     assert result["kind"] == "matplotlib"
     assert target in result["code"]
-    assert any("Profile: bin values are means" in caption.value for caption in at.caption)
+    (caption,) = (
+        item.value for item in at.caption if "Profile: bin values are means" in item.value
+    )
+    # Errors are only drawn in one dimension.
+    assert ("Errors: standard error on the mean." in caption) == (dimension == 1)
     if dimension == 1:
         assert at.selectbox(key=f"hist_mode_{target}").value == "Error bars"
         assert result["figure"].axes[0].containers

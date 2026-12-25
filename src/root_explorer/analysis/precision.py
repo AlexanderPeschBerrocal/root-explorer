@@ -16,6 +16,7 @@ from typing import Any
 import awkward as ak
 import numpy as np
 
+from ..io.source import SourcePath
 from ..models import VariableSpec
 from .arrays import read_for_scope
 
@@ -73,7 +74,7 @@ def integer_precision_warning(branch: str, largest: int) -> str:
 def integer_precision_warnings(
     specs: Sequence[VariableSpec | None],
     extra_branches: Iterable[str | None],
-    path: str,
+    path: SourcePath,
     tree_name: str,
     entry_start: int,
     entry_stop: int | None,

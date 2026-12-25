@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import re
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -17,8 +17,22 @@ import uproot
 from uproot.deserialization import DeserializationError
 
 from ..config import REMOTE_TIMEOUT_SECONDS
-from ..models import FieldInfo, FieldStructure, RootObjectInfo, RootObjectKind
-from .source import SourceVersion, is_remote_source, source_version
+from ..models import (
+    EventContainerAvailability,
+    FieldInfo,
+    FieldStructure,
+    FileSetSchema,
+    RootObjectInfo,
+    RootObjectKind,
+)
+from .source import (
+    SourcePath,
+    SourceVersion,
+    code_span,
+    file_labels,
+    is_remote_source,
+    source_version,
+)
 
 _ROOT_LEAFLIST_RE = re.compile(r"(?:[^:/]+(?:\[[^\]]+\])*/[BbSsIiFfDdLlOoGgCc](?::|$))+")
 
@@ -253,6 +267,9 @@ def read_error_reason(error: BaseException) -> str:
     fsspec's timeout error).
     """
 
+    if isinstance(error, FileSetError):
+        # Its message is complete, whereas the causes below do not name the file.
+        return str(error)
     chain = list(_error_chain(error))
     if any(isinstance(item, TimeoutError) for item in chain):
         return (
@@ -332,9 +349,6 @@ def object_read_errors(
         ) from exc
 
 
-__standalone_source_overrides__ = {"open_uproot_source": open_uproot_source_standalone}
-
-
 def open_root_file(path: str) -> Any:
     """Return a shared Uproot handle for the current version of ``path``."""
 
@@ -380,9 +394,11 @@ def walk_event_containers(root_file: Any) -> list[str]:
     return [info.path for info in event_container_infos(build_root_catalogue(root_file))]
 
 
-def get_entry_count(path: str, container_name: str) -> int:
-    """Return the number of entries in an event container."""
+def get_entry_count(path: SourcePath, container_name: str) -> int:
+    """Return the number of entries in an event container, summed over all files."""
 
+    if not isinstance(path, str):
+        return sum(get_file_set_schema(path, container_name).entry_counts)
     return _cached_get_entry_count(path, source_version(path), container_name)
 
 
@@ -547,6 +563,32 @@ def _fallback_field_structure(
     return "unknown", "unknown", ()
 
 
+def form_value_type(form: ak.forms.Form) -> str:
+    """Return the complete type of a form, ignoring whether values can be missing.
+
+    Unlike ``classify_field_form``, this keeps the nesting depth, all fixed sizes and
+    the record fields, which must agree before arrays are concatenated.
+    """
+
+    if _form_is_string(form):
+        return "string"
+    if isinstance(form, ak.forms.NumpyForm):
+        return "".join(f"{size} * " for size in form.inner_shape) + str(form.primitive)
+    if isinstance(form, ak.forms.RegularForm):
+        return f"{form.size} * {form_value_type(form.content)}"
+    if isinstance(form, (ak.forms.ListForm, ak.forms.ListOffsetForm)):
+        return f"var * {form_value_type(form.content)}"
+    if isinstance(form, ak.forms.RecordForm):
+        contents = [form_value_type(content) for content in form.contents]
+        names = form.fields
+        return "{" + ", ".join(f"{n}: {c}" for n, c in zip(names, contents, strict=True)) + "}"
+    if isinstance(form, ak.forms.UnionForm):
+        return "union[" + ", ".join(form_value_type(content) for content in form.contents) + "]"
+    if hasattr(form, "content"):
+        return form_value_type(form.content)  # option and indexed forms
+    return type(form).__name__
+
+
 def field_structure_metadata(
     field_object: Any, typename: str
 ) -> tuple[FieldStructure, str, tuple[int, ...]]:
@@ -560,9 +602,14 @@ def field_structure_metadata(
     return _fallback_field_structure(field_object, typename)
 
 
-def get_field_info(path: str, container_name: str) -> list[FieldInfo]:
-    """Return display metadata for the fields in one event container."""
+def get_field_info(path: SourcePath, container_name: str) -> list[FieldInfo]:
+    """Return display metadata for the fields in one event container.
 
+    For several files, only the fields that are the same in all of them are returned.
+    """
+
+    if not isinstance(path, str):
+        return get_file_set_schema(path, container_name).field_info
     return _cached_get_field_info(path, source_version(path), container_name)
 
 
@@ -573,43 +620,191 @@ def _cached_get_field_info(
     """Cached implementation; ``version`` only keys the cache (see ``io.source``)."""
 
     with open_uproot_source(path) as f:
-        container = f[container_name]
-        field_names = container.keys()
-        try:
-            typenames = dict(container.typenames())
-        except Exception:
-            typenames = {}
+        return container_field_info(f[container_name])
 
-        info: list[FieldInfo] = []
-        for name in field_names:
-            description = None
-            structure: FieldStructure = "unknown"
-            dtype = "unknown"
-            fixed_shape: tuple[int, ...] = ()
-            try:
-                field_object = container[name]
-                typename = str(typenames.get(name, getattr(field_object, "typename", "unknown")))
-                interpretation = str(getattr(field_object, "interpretation", "RField"))
-                description = source_field_description(field_object, name)
-                structure, dtype, fixed_shape = field_structure_metadata(field_object, typename)
-            except Exception:
-                typename = "unknown"
-                interpretation = "unknown"
-            collection, field = split_collection(name)
-            info.append(
-                FieldInfo(
-                    name,
-                    typename,
-                    interpretation,
-                    collection,
-                    field,
-                    description,
-                    structure,
-                    dtype,
-                    fixed_shape,
-                )
+
+def container_field_info(container: Any) -> list[FieldInfo]:
+    """Read the display metadata of the fields in an open event container."""
+
+    field_names = container.keys()
+    try:
+        typenames = dict(container.typenames())
+    except Exception:
+        typenames = {}
+
+    info: list[FieldInfo] = []
+    for name in field_names:
+        description = None
+        structure: FieldStructure = "unknown"
+        dtype = "unknown"
+        fixed_shape: tuple[int, ...] = ()
+        value_type = ""
+        try:
+            field_object = container[name]
+            typename = str(typenames.get(name, getattr(field_object, "typename", "unknown")))
+            interpretation = str(getattr(field_object, "interpretation", "RField"))
+            description = source_field_description(field_object, name)
+            structure, dtype, fixed_shape = field_structure_metadata(field_object, typename)
+            form = _source_field_form(field_object)
+            value_type = form_value_type(form) if form is not None else ""
+        except Exception:
+            typename = "unknown"
+            interpretation = "unknown"
+        collection, field = split_collection(name)
+        info.append(
+            FieldInfo(
+                name,
+                typename,
+                interpretation,
+                collection,
+                field,
+                description,
+                structure,
+                dtype,
+                fixed_shape,
+                value_type,
             )
-        return info
+        )
+    return info
+
+
+class FileSetError(OSError):
+    """Raised when one file of a multi-file dataset cannot be used; names the file."""
+
+
+@contextmanager
+def _file_set_errors(label: str) -> Iterator[None]:
+    """Name the file whose metadata cannot be read."""
+
+    try:
+        yield
+    except Exception as exc:
+        raise FileSetError(f"{code_span(label)}: {read_error_reason(exc)}") from exc
+
+
+def get_container_availability(paths: tuple[str, ...]) -> tuple[EventContainerAvailability, ...]:
+    """Return the event containers found in any of the files, and where they are missing."""
+
+    return _cached_container_availability(paths, source_version(paths))
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def _cached_container_availability(
+    paths: tuple[str, ...], version: SourceVersion
+) -> tuple[EventContainerAvailability, ...]:
+    """Cached implementation; ``version`` only keys the cache (see ``io.source``)."""
+
+    labels = file_labels(paths)
+    per_file: list[dict[str, RootObjectInfo]] = []
+    for path, label in zip(paths, labels, strict=True):
+        with _file_set_errors(label), open_uproot_source(path) as root_file:
+            infos = event_container_infos(build_root_catalogue(root_file))
+        per_file.append({info.path: info for info in infos})
+    first_seen: dict[str, RootObjectInfo] = {}
+    for containers in per_file:
+        for name, info in containers.items():
+            first_seen.setdefault(name, info)
+    result = []
+    for name, info in first_seen.items():
+        problems = []
+        for label, containers in zip(labels, per_file, strict=True):
+            other = containers.get(name)
+            if other is None:
+                problems.append(f"missing in {code_span(label)}")
+            elif other.kind != info.kind:
+                kind = event_container_kind_from_info(other)
+                problems.append(f"{kind} in {code_span(label)}")
+        result.append(EventContainerAvailability(info, tuple(problems)))
+    return tuple(result)
+
+
+def get_file_set_schema(paths: tuple[str, ...], container_name: str) -> FileSetSchema:
+    """Return the entries per file and the fields that all files have in common."""
+
+    return _cached_file_set_schema(paths, source_version(paths), container_name)
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def _cached_file_set_schema(
+    paths: tuple[str, ...], version: SourceVersion, container_name: str
+) -> FileSetSchema:
+    """Cached implementation; ``version`` only keys the cache (see ``io.source``)."""
+
+    counts: list[int] = []
+    empty_files: list[str] = []
+    compared: list[str] = []
+    first_info: dict[str, FieldInfo] = {}
+    empty_info: list[FieldInfo] = []
+    # For each field, the files that have it, grouped by its type.
+    types: dict[str, dict[str, list[str]]] = {}
+    for path, label in zip(paths, file_labels(paths), strict=True):
+        with _file_set_errors(label), open_uproot_source(path) as root_file:
+            container = root_file[container_name]
+            counts.append(int(container.num_entries))
+            field_info = container_field_info(container)
+        if counts[-1] == 0:
+            empty_files.append(label)
+            empty_info = empty_info or field_info
+            continue
+        compared.append(label)
+        for field in field_info:
+            # A TTree can contain several branches of the same name.
+            first_info.setdefault(field.name, field)
+            types.setdefault(field.name, {}).setdefault(_field_type(field), []).append(label)
+    excluded = {}
+    for name, by_type in sorted(types.items()):
+        reasons = []
+        if len(by_type) > 1:
+            reasons = [f"{kind} in {_name_files(labels)}" for kind, labels in by_type.items()]
+        present = {label for labels in by_type.values() for label in labels}
+        if len(present) < len(compared):
+            missing = [label for label in compared if label not in present]
+            reasons.append(f"missing in {_name_files(missing)}")
+        if reasons:
+            excluded[name] = "; ".join(reasons)
+    return FileSetSchema(
+        entry_counts=tuple(counts),
+        field_info=[field for name, field in first_info.items() if name not in excluded]
+        if compared
+        else empty_info,
+        excluded=excluded,
+        empty_files=tuple(empty_files),
+    )
+
+
+def _name_files(labels: Sequence[str], limit: int = 3) -> str:
+    """Name the first files and count the rest."""
+
+    labels = list(dict.fromkeys(labels))
+    rest = len(labels) - limit
+    named = ", ".join(map(code_span, labels[:limit]))
+    return named + (f" and {rest:,} more" if rest > 0 else "")
+
+
+def _field_type(field: FieldInfo) -> str:
+    """Return what must agree before a field of several files can be concatenated."""
+
+    return field.value_type or field.typename
+
+
+def file_entry_counts(paths: tuple[str, ...], container_name: str) -> Iterable[int]:
+    """Return the number of entries in each file, so that reads skip unneeded files."""
+
+    return get_file_set_schema(paths, container_name).entry_counts
+
+
+def file_entry_counts_standalone(paths: tuple[str, ...], container_name: str) -> Iterable[int]:
+    """Standalone-script equivalent of file_entry_counts; opens files only as needed."""
+
+    for path in paths:
+        with open_uproot_source(path) as root_file:
+            yield int(root_file[container_name].num_entries)
+
+
+__standalone_source_overrides__ = {
+    "open_uproot_source": open_uproot_source_standalone,
+    "file_entry_counts": file_entry_counts_standalone,
+}
 
 
 class FieldReadError(OSError):
@@ -641,7 +836,7 @@ def _field_read_error(
         location = f"{event_container_kind(container)} {location}"
     return FieldReadError(
         f"Could not read {item_name} `{field_name}` of {location} in "
-        f"`{_source_name(path)}` ({entries}): {read_error_reason(error)}"
+        f"{code_span(_source_name(path))} ({entries}): {read_error_reason(error)}"
     )
 
 
@@ -651,11 +846,74 @@ def _entry_range(entry_start: int, entry_stop: int | None) -> str:
     return f"entries {entry_start}-{entry_stop - 1}"
 
 
+@contextmanager
+def _dataset_position(paths: tuple[str, ...], path: str, offset: int) -> Iterator[None]:
+    """Say which file a failed read concerns, and where its entries are in the dataset."""
+
+    try:
+        yield
+    except FieldReadError as exc:
+        label = file_labels(paths)[paths.index(path)]
+        raise FieldReadError(
+            f"File `{label}`, whose entry 0 is entry {offset} of the dataset: {exc}"
+        ) from exc.__cause__
+
+
+def _read_field_of_files(
+    paths: tuple[str, ...],
+    container_name: str,
+    field_name: str,
+    entry_start: int,
+    entry_stop: int | None,
+) -> ak.Array:
+    """Read a range of the concatenated entries, opening only the files it covers."""
+
+    parts = []
+    offset = 0
+    typed_path = paths[0]
+    for path, count in zip(paths, file_entry_counts(paths, container_name), strict=True):
+        if count and offset == 0:
+            typed_path = path  # A file without entries may lack the field.
+        start = max(entry_start - offset, 0)
+        stop = count if entry_stop is None else min(entry_stop - offset, count)
+        if start < stop:
+            with _dataset_position(paths, path, offset):
+                part = read_field_uncached(path, container_name, field_name, start, stop)
+                if len(part) != stop - start:
+                    # Otherwise the entries of all later files would silently move up.
+                    shortage = ValueError(
+                        f"only {len(part):,} of {stop - start:,} entries were found. The branch "
+                        "is shorter than its tree, or the file changed during the read."
+                    )
+                    raise _field_read_error(
+                        path,
+                        container_name,
+                        None,
+                        field_name,
+                        _entry_range(start, stop),
+                        shortage,
+                    ) from shortage
+                parts.append(part)
+        offset += count
+        if entry_stop is not None and offset > 0 and offset >= entry_stop:
+            break
+    if not parts:
+        # An empty range still has the type of the field.
+        return read_field_uncached(typed_path, container_name, field_name, 0, 0)
+    return parts[0] if len(parts) == 1 else ak.concatenate(parts)
+
+
 def read_field_uncached(
-    path: str, container_name: str, field_name: str, entry_start: int, entry_stop: int | None
+    path: SourcePath,
+    container_name: str,
+    field_name: str,
+    entry_start: int,
+    entry_stop: int | None,
 ) -> ak.Array:
     """Read one field without framework-specific caching."""
 
+    if not isinstance(path, str):
+        return _read_field_of_files(path, container_name, field_name, entry_start, entry_stop)
     container = None
     try:
         with open_uproot_source(path) as f:
@@ -676,7 +934,11 @@ def read_field_uncached(
 
 
 def read_field(
-    path: str, container_name: str, field_name: str, entry_start: int, entry_stop: int | None
+    path: SourcePath,
+    container_name: str,
+    field_name: str,
+    entry_start: int,
+    entry_stop: int | None,
 ) -> ak.Array:
     return _cached_read_field(
         path, source_version(path), container_name, field_name, entry_start, entry_stop
@@ -685,7 +947,7 @@ def read_field(
 
 @st.cache_data(show_spinner=False, max_entries=64)
 def _cached_read_field(
-    path: str,
+    path: SourcePath,
     version: SourceVersion,
     container_name: str,
     field_name: str,
@@ -697,11 +959,26 @@ def _cached_read_field(
     return read_field_uncached(path, container_name, field_name, entry_start, entry_stop)
 
 
+def locate_event(paths: tuple[str, ...], container_name: str, event_index: int) -> tuple[str, int]:
+    """Return the file that holds an event of the concatenated files, and its entry there."""
+
+    offset = 0
+    for path, count in zip(paths, file_entry_counts(paths, container_name), strict=True):
+        if offset <= event_index < offset + count:
+            return path, event_index - offset
+        offset += count
+    raise FieldReadError(f"Event index {event_index} is outside the {len(paths)} files.")
+
+
 def read_event_range_uncached(
-    path: str, container_name: str, field_name: str, event_index: int
+    path: SourcePath, container_name: str, field_name: str, event_index: int
 ) -> ak.Array:
     """Read one event as a one-entry array, keeping the field's type."""
 
+    if not isinstance(path, str):
+        file, entry = locate_event(path, container_name, event_index)
+        with _dataset_position(path, file, event_index - entry):
+            return read_event_range_uncached(file, container_name, field_name, entry)
     container = None
     try:
         with open_uproot_source(path) as f:
@@ -719,14 +996,16 @@ def read_event_range_uncached(
 
 
 def read_event_field_uncached(
-    path: str, container_name: str, field_name: str, event_index: int
+    path: SourcePath, container_name: str, field_name: str, event_index: int
 ) -> Any:
     """Read one event field without framework-specific caching."""
 
     return read_event_range_uncached(path, container_name, field_name, event_index)[0]
 
 
-def read_event_range(path: str, container_name: str, field_name: str, event_index: int) -> ak.Array:
+def read_event_range(
+    path: SourcePath, container_name: str, field_name: str, event_index: int
+) -> ak.Array:
     # Single events have their own cache so that stepping through events does
     # not evict the full-range reads of the Plotter and ranking.
     return _cached_read_event_range(
@@ -734,13 +1013,15 @@ def read_event_range(path: str, container_name: str, field_name: str, event_inde
     )
 
 
-def read_event_field(path: str, container_name: str, field_name: str, event_index: int) -> Any:
+def read_event_field(
+    path: SourcePath, container_name: str, field_name: str, event_index: int
+) -> Any:
     return read_event_range(path, container_name, field_name, event_index)[0]
 
 
 @st.cache_data(show_spinner=False, max_entries=128)
 def _cached_read_event_range(
-    path: str, version: SourceVersion, container_name: str, field_name: str, event_index: int
+    path: SourcePath, version: SourceVersion, container_name: str, field_name: str, event_index: int
 ) -> ak.Array:
     """Cached implementation; ``version`` only keys the cache (see ``io.source``)."""
 

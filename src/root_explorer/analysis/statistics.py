@@ -169,8 +169,15 @@ def calculate_quantile_result(
     order = np.argsort(positive_values)
     sorted_values = positive_values[order]
     sorted_weights = positive_weights[order] / np.max(positive_weights)
-    cumulative = np.cumsum(sorted_weights)
-    target = percentile / 100.0 * cumulative[-1]
+    # The weights are rounded to 64 bits, so 0.1 + 0.7 misses 0.8 by a few eps, and the
+    # rounding errors of the sum grow with the number of entries. A cumulative weight
+    # that close to the target counts as reaching it. Extended precision, where the
+    # platform has it, keeps the second part small.
+    cumulative = np.cumsum(sorted_weights, dtype=np.longdouble)
+    tolerance = 4.0 * float(np.finfo(float).eps) + len(cumulative) * float(
+        np.finfo(cumulative.dtype).eps
+    )
+    target = (percentile / 100.0 - tolerance) * cumulative[-1]
     index = int(np.searchsorted(cumulative, target, side="left"))
     if percentile == 100:
         index = len(sorted_values) - 1

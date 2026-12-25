@@ -64,6 +64,7 @@ def main() -> None:
             render_root_objects_browser(
                 file_context.catalogue,
                 file_name=file_context.root_path,
+                n_files=file_context.n_files,
                 shortcuts_enabled=bool(root_objects_tab.open),
             )
         with geometry_tab:
@@ -88,6 +89,7 @@ def main() -> None:
             context,
             file_context.catalogue,
             file_name=file_context.root_path,
+            n_files=file_context.n_files,
             shortcuts_enabled=bool(contents_tab.open),
         )
     with geometry_tab:
