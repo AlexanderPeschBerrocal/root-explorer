@@ -58,7 +58,8 @@ lists all open bugs.
 
 ## Local and hosted constraints
 
-Uploads are stored as content-addressed temporary files on the server. The same
+Uploads are stored as content-addressed temporary files on the server, in a folder
+that only the user running the app can access. The same
 upload is reused across widget reruns, so changing controls does not invalidate
 its plots or rankings. Different contents receive a different path, even when
 their original filenames match. Uploaded copies currently have no automatic
