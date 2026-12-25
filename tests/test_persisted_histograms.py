@@ -236,7 +236,7 @@ def test_persisted_histogram_without_sumw2_fits_with_displayed_errors(tmp_path):
     assert "stores no Sumw2" in result.message
     assert "only meaningful if the bins hold unweighted counts" in result.message
     assert result.bins_excluded == np.count_nonzero(counts == 0) > 0
-    assert "content is zero or not finite, so √N gives no usable error" in result.message
+    assert "content is zero, so √N gives no usable error" in result.message
     assert "stored variances" not in result.message
     assert result.parameters["mu"] == pytest.approx(0.3, abs=0.05)
     unweighted = fit_persisted_histogram(data, FitConfig("Gaussian", use_variances=False))

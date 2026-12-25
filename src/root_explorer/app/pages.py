@@ -9,7 +9,7 @@ import streamlit as st
 
 from ..config import DOCS_URL
 from ..io.root import filter_root_objects
-from ..io.source import source_version
+from ..io.source import SourceUnavailableError, source_version
 from ..models import RootObjectInfo
 from .controls import field_structure_label
 from .results import collection_summary, discard_plot_result, local_absolute_path
@@ -93,7 +93,11 @@ def render_root_objects_browser(
     """Browse metadata and open supported plot objects deliberately."""
 
     opened = st.session_state.get("root_inspector_open")
-    identity = (file_name, source_version(file_name)) if file_name else None
+    try:
+        identity = (file_name, source_version(file_name)) if file_name else None
+    except SourceUnavailableError as exc:  # The file vanished during this run.
+        st.error(str(exc))
+        return
     if st.session_state.get("root_object_source") != identity:
         discard_plot_result("root_graph_result")
         discard_plot_result("root_histogram_result")

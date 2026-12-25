@@ -6,12 +6,14 @@ import os
 import subprocess
 import sys
 import types
+from pathlib import Path
 
 import hist
 import numpy as np
 import pytest
 import uproot
 from matplotlib.colors import to_rgba
+from streamlit.testing.v1 import AppTest
 from uproot.writing.identify import to_TAxis, to_TProfile, to_TProfile2D
 
 from root_explorer.analysis.fitting import FitConfig
@@ -24,6 +26,8 @@ from root_explorer.plotting.histograms import (
     render_histogram_data,
     visible_profile_occupancy,
 )
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_weighted_histogram_preserves_sumw2_flow_and_variable_bins(tmp_path):
@@ -397,6 +401,16 @@ def test_profile_errors_follow_the_stored_mode(
     np.testing.assert_allclose(np.ravel(data.histogram.values()), [1, 3, 2, 0])
     assert np.ravel(visible_profile_occupancy(data)).tolist() == [True, True, True, False]
     assert description in data.error_description
+
+
+def test_the_app_names_the_stored_profile_error_mode(tmp_path):
+    path = _profile_with_mode(tmp_path / "p.root", 1)
+    at = AppTest.from_file(PROJECT_ROOT / "streamlit_app.py", default_timeout=30).run()
+    at.text_input(key="root_path").input(path).run()
+    at.button(key="root_object_open").click().run()
+    assert not at.exception
+    (caption,) = (item.value for item in at.caption if "Profile: bin values" in item.value)
+    assert "Errors: spread" in caption
 
 
 def test_an_unknown_profile_error_mode_is_refused(tmp_path):

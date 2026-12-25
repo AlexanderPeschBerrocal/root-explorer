@@ -638,7 +638,7 @@ def fit_histogram_1d(
         )
     if excluded:
         reason = (
-            "their content is zero or not finite, so √N gives no usable error"
+            "their content is zero, so √N gives no usable error"
             if count_errors
             else "stored variances were not positive and finite"
         )

@@ -260,6 +260,12 @@ def test_weighted_quantile_ties_take_the_lower_value(percentile, expected) -> No
     assert calculate_quantile_result(values, percentile, weights).value == expected
 
 
+def test_the_last_weighted_quantile_is_the_largest_value_with_any_weight() -> None:
+    # The second weight is lost in the rounding of the cumulative sum.
+    result = calculate_quantile_result(np.array([1.0, 2.0]), 100.0, np.array([1.0, 1e-17]))
+    assert result.value == 2.0
+
+
 @pytest.mark.parametrize("scale", [1.0, 10.0, 1e-7])
 def test_weighted_quantile_reaches_exact_ties(scale) -> None:
     result = calculate_quantile_result(

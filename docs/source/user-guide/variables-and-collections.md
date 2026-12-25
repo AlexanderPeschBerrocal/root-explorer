@@ -112,8 +112,8 @@ per-event reduction such as `max(Muon_pt)`, are repeated for all plotted objects
 in each event, so they keep or reject the objects of an event together. For
 example, plotting `Jet_pt` with the cut `max(Muon_pt) >= 50` keeps every jet of
 the events whose highest muon `pt` is at least 50. A mean, max, min or nth object
-has no value for an event with an empty or too short collection, so such events
-fail the cut. Object-level cuts must match the plotted collection's per-event
+has no value for an event with an empty or too short collection, or if the values
+it needs are all missing, so such events fail the cut. Object-level cuts must match the plotted collection's per-event
 structure. A cut on one particle collection does not
 implicitly select or match objects in a different collection.
 
