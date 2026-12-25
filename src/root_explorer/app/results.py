@@ -483,6 +483,12 @@ class UploadStorageError(OSError):
     """An upload cannot be stored; the message is meant for the user."""
 
 
+# Python silently ignores a TMPDIR that does not exist.
+_CHOOSE_TMPDIR = (
+    "set the environment variable `TMPDIR` to an existing folder of your own and restart the app."
+)
+
+
 def _upload_directory() -> Path:
     """Return a folder for uploads that only the current user can access.
 
@@ -490,7 +496,14 @@ def _upload_directory() -> Path:
     could own a folder of the expected name, so owner and type are checked.
     """
     user = f"_{os.getuid()}" if hasattr(os, "getuid") else ""
-    directory = Path(tempfile.gettempdir()) / f"root_explorer_uploads{user}"
+    try:
+        temporary = Path(tempfile.gettempdir())
+    except OSError as exc:
+        raise UploadStorageError(
+            "The upload could not be stored, because no writable temporary directory was "
+            f"found. Free some disk space, or {_CHOOSE_TMPDIR}"
+        ) from exc
+    directory = temporary / f"root_explorer_uploads{user}"
     try:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         if user:
@@ -498,8 +511,7 @@ def _upload_directory() -> Path:
             if not stat.S_ISDIR(status.st_mode) or status.st_uid != os.getuid():
                 raise UploadStorageError(
                     f"Uploads cannot be stored, because the folder `{directory}` belongs to "
-                    "another user or is a link. Set the environment variable `TMPDIR` to a "
-                    "folder of your own and restart the app."
+                    f"another user or is a link. To use another place, {_CHOOSE_TMPDIR}"
                 )
             if stat.S_IMODE(status.st_mode) != 0o700:
                 directory.chmod(0o700)

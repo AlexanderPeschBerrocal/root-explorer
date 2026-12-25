@@ -179,3 +179,31 @@ def test_app_reports_an_upload_that_cannot_be_stored(upload_dir, root_path, monk
     assert [error.value for error in at.error] == [
         f"The upload could not be stored in `{upload_dir}`: File exists."
     ]
+
+
+def test_a_missing_temporary_directory_is_explained(monkeypatch):
+    def no_directory():
+        raise FileNotFoundError(errno.ENOENT, "No usable temporary directory found")
+
+    monkeypatch.setattr(results.tempfile, "gettempdir", no_directory)
+    with pytest.raises(UploadStorageError, match="no writable temporary directory was found"):
+        store_uploaded_file(Upload("data.root", b"data"))
+
+
+def test_app_stays_usable_if_a_gdml_upload_cannot_be_stored(upload_dir, root_path, monkeypatch):
+    upload_dir.write_bytes(b"")  # A file blocks the folder's name.
+    upload = Upload("detector.gdml", b"<gdml/>")
+    monkeypatch.setattr(st, "file_uploader", lambda *args, **kwargs: upload)
+    at = AppTest.from_file(
+        Path(__file__).resolve().parents[1] / "streamlit_app.py", default_timeout=20
+    ).run()
+    at.text_input(key="root_path").input(str(root_path)).run()
+    at.checkbox(key="geometry_enabled").check().run()
+    at.radio(key="geometry_source_mode").set_value("Upload").run()
+    assert not at.exception
+    assert [error.value for error in at.error] == [
+        f"The upload could not be stored in `{upload_dir}`: File exists."
+    ]
+    at.button(key="plot_make").click().run()
+    assert not at.exception
+    assert "plot_result" in at.session_state
