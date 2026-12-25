@@ -231,8 +231,8 @@ def verified_event_plot(page: Page, section: Locator) -> Locator:
 
 def select_demo(page: Page, data: Path) -> Locator:
     expect(page.get_by_text("ROOT Explorer", exact=True).first).to_be_visible(timeout=30000)
-    page.get_by_label("ROOT file path").fill(str(data))
-    page.get_by_label("ROOT file path").press("Tab")
+    page.get_by_role("textbox", name="ROOT file path").fill(str(data))
+    page.get_by_role("textbox", name="ROOT file path").press("Tab")
     expect(page.get_by_text("Entries/events:")).to_be_visible(timeout=30000)
     page.get_by_role("tab", name="Plotter").click()
     tab = page.get_by_role("tabpanel", name="Plotter")
