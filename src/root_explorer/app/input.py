@@ -37,7 +37,12 @@ from ..io.source import (
 )
 from ..models import EventContainerAvailability, RootObjectInfo
 from .ranking import clear_ranking
-from .results import discard_plot_result, local_absolute_path, store_uploaded_file
+from .results import (
+    UploadStorageError,
+    discard_plot_result,
+    local_absolute_path,
+    store_uploaded_file,
+)
 from .state import DataContext, RootFileContext
 
 
@@ -74,7 +79,11 @@ def render_data_input() -> RootFileContext:
     else:
         uploaded = st.file_uploader("Upload ROOT file", type=["root"])
         if uploaded is not None:
-            root_path = store_uploaded_file(uploaded)
+            try:
+                root_path = store_uploaded_file(uploaded)
+            except UploadStorageError as exc:
+                st.error(str(exc))
+                st.stop()
             st.caption(f"Uploaded copy: {code_span(root_path)}")
 
     if not root_path:

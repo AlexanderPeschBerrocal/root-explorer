@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import math
 import os
+import stat
 import tempfile
 import uuid
 from pathlib import Path
@@ -483,6 +485,54 @@ _UPLOAD_SUFFIX_BYTES = 16
 _UPLOAD_DIGEST_LENGTH = 32
 
 
+class UploadStorageError(OSError):
+    """An upload cannot be stored; the message is meant for the user."""
+
+
+# Python silently ignores a TMPDIR that does not exist.
+_CHOOSE_TMPDIR = (
+    "set the environment variable `TMPDIR` to an existing folder of your own and restart the app."
+)
+
+
+def _upload_directory() -> Path:
+    """Return a folder for uploads that only the current user can access.
+
+    The temporary directory is often shared by all users of a machine. Another user
+    could own a folder of the expected name, so owner and type are checked.
+    """
+    user = f"_{os.getuid()}" if hasattr(os, "getuid") else ""
+    try:
+        temporary = Path(tempfile.gettempdir())
+    except OSError as exc:
+        raise UploadStorageError(
+            "The upload could not be stored, because no writable temporary directory was "
+            f"found. Free some disk space, or {_CHOOSE_TMPDIR}"
+        ) from exc
+    directory = temporary / f"root_explorer_uploads{user}"
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if user:
+            status = directory.lstat()
+            if not stat.S_ISDIR(status.st_mode) or status.st_uid != os.getuid():
+                raise FileExistsError
+            if stat.S_IMODE(status.st_mode) != 0o700:
+                directory.chmod(0o700)
+    except FileExistsError as exc:
+        raise UploadStorageError(
+            f"Uploads cannot be stored, because `{directory}` belongs to another user, is a "
+            f"link or is not a folder. To use another place, {_CHOOSE_TMPDIR}"
+        ) from exc
+    except OSError as exc:
+        raise _upload_failure(directory, exc) from exc
+    return directory
+
+
+def _upload_failure(directory: Path, exc: OSError) -> UploadStorageError:
+    reason = exc.strerror or type(exc).__name__
+    return UploadStorageError(f"The upload could not be stored in `{directory}`: {reason}.")
+
+
 def store_uploaded_file(uploaded: UploadedFile) -> str:
     """Publish a content-addressed upload once, preserving its source identity.
 
@@ -490,19 +540,21 @@ def store_uploaded_file(uploaded: UploadedFile) -> str:
     its mtime and invalidate every cached plot/ranking. Publish a complete file
     atomically so concurrent sessions cannot observe a partially written upload.
     The stored path is remembered per upload, so large files are hashed once.
+    A failure raises :class:`UploadStorageError` with a message for the user.
     """
     file_id = getattr(uploaded, "file_id", None)
     stored_paths: dict[str, str] = st.session_state.setdefault(UPLOAD_PATHS_KEY, {})
     cached_path = stored_paths.get(file_id) if file_id is not None else None
-    if cached_path is not None and Path(cached_path).is_file():
-        return cached_path
+    # A folder that lost its permissions is repaired or reported below.
+    with contextlib.suppress(OSError):
+        if cached_path is not None and Path(cached_path).is_file():
+            return cached_path
     suffix = "." + "".join(c for c in Path(uploaded.name).suffix[1:] if c.isalnum())
     if suffix == "." or len(suffix.encode()) > _UPLOAD_SUFFIX_BYTES:
         suffix = ".root"
     data = uploaded.getbuffer()
     digest = hashlib.sha256(data).hexdigest()[:_UPLOAD_DIGEST_LENGTH]
-    temp_dir = Path(tempfile.gettempdir()) / "root_explorer_uploads"
-    temp_dir.mkdir(parents=True, exist_ok=True)
+    temp_dir = _upload_directory()
     stem = safe_filename(Path(uploaded.name).stem)
     stem = stem.encode()[:_UPLOAD_STEM_BYTES].decode(errors="ignore")
     path = temp_dir / f"{stem}_{digest}{suffix}"
@@ -524,9 +576,12 @@ def store_uploaded_file(uploaded: UploadedFile) -> str:
                 # Some filesystems do not support hard links. Replacing is also
                 # atomic and, for identical content, harmless if it races.
                 os.replace(temporary_path, path)
+        except OSError as exc:
+            raise _upload_failure(temp_dir, exc) from exc
         finally:
             if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+                with contextlib.suppress(OSError):
+                    temporary_path.unlink(missing_ok=True)
     if file_id is not None:
         stored_paths[file_id] = str(path)
     return str(path)

@@ -19,7 +19,7 @@ from ..geometry.overlay import (
 )
 from ..io.source import SourceUnavailableError, source_version
 from .controls import slider_or_number_input
-from .results import discard_plot_result, store_uploaded_file
+from .results import UploadStorageError, discard_plot_result, store_uploaded_file
 from .state import GeometryState
 
 
@@ -40,8 +40,11 @@ def render_geometry_sidebar() -> GeometryState:
     else:
         uploaded = st.file_uploader("Upload GDML geometry", type=["gdml"], key="geometry_upload")
         if uploaded is not None:
-            geometry_path = store_uploaded_file(uploaded)
-            st.caption(f"Uploaded copy: `{geometry_path}`")
+            try:
+                geometry_path = store_uploaded_file(uploaded)
+                st.caption(f"Uploaded copy: `{geometry_path}`")
+            except UploadStorageError as exc:
+                st.error(str(exc))
 
     quality = st.selectbox("mesh quality", GEOMETRY_QUALITY_LEVELS, index=1)
     include_containers = st.checkbox(
