@@ -876,8 +876,8 @@ def test_histogram_open_action_from_browser(target, classname, dimension) -> Non
     else:
         assert at.selectbox(key="hist_colorscale").value == "Viridis"
         assert at.checkbox(key="hist_reverse_colorscale").value is False
-        assert at.text_input(key="hist_color_min").value == ""
-        assert at.text_input(key="hist_color_max").value == ""
+        limits = [item for item in at.text_input if str(item.key).startswith("hist_color_m")]
+        assert [item.value for item in limits] == ["", ""]
 
 
 def test_histogram_open_action_object_only_file(object_only_root_path) -> None:

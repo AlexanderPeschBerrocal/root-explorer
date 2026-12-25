@@ -73,6 +73,9 @@ def render_histogram_controls(
     else:
         st.caption(f"Visible sum of bin contents: {float(np.sum(h.values())):g}")
     st.markdown("#### Histogram configuration", anchors=False)
+    # Limits, log scales, labels and fits belong to this object; the remaining
+    # presentation settings are shared by all stored histograms.
+    identity = str(abs(hash((root_path, object_path, version))))
     style: dict[str, object] = {
         "fig_width": slider_or_number_input("Figure width", 4.0, 16.0, 8.0, key="hist_fig_width"),
         "fig_height": slider_or_number_input(
@@ -87,12 +90,17 @@ def render_histogram_controls(
         )
     else:
         style.update(
-            color_scale_controls("hist", log_style_key="log_z", log_widget_key="hist_log_z")
+            color_scale_controls(
+                "hist",
+                log_style_key="log_z",
+                log_widget_key=f"hist_log_z_{identity}",
+                limit_suffix=f"_{identity}",
+            )
         )
-    style["log_x"] = st.checkbox("Log x-axis", key="hist_log_x")
-    style["log_y"] = st.checkbox("Log y-axis", key="hist_log_y")
+    style["log_x"] = st.checkbox("Log x-axis", key=f"hist_log_x_{identity}")
+    style["log_y"] = st.checkbox("Log y-axis", key=f"hist_log_y_{identity}")
     style["grid"] = st.checkbox("Grid", key="hist_grid")
-    manual = st.checkbox("Apply manual axis limits", key="hist_manual_limits")
+    manual = st.checkbox("Apply manual axis limits", key=f"hist_manual_limits_{identity}")
     for key, title in (
         ("x_min_text", "X minimum"),
         ("x_max_text", "X maximum"),
@@ -100,10 +108,11 @@ def render_histogram_controls(
         ("y_max_text", "Y maximum"),
     ):
         style[key] = (
-            st.text_input(title, key=f"hist_{key}", placeholder="Automatic") if manual else ""
+            st.text_input(title, key=f"hist_{key}_{identity}", placeholder="Automatic")
+            if manual
+            else ""
         )
     st.markdown("#### Labels", anchors=False)
-    identity = str(abs(hash((root_path, object_path, version))))
     labels = {
         "title": st.text_input("Title", value=data.title, key=f"hist_title_{identity}"),
         "custom_x": st.text_input("X label", value=data.x_label, key=f"hist_x_{identity}"),

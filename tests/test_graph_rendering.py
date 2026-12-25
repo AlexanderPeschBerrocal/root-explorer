@@ -81,6 +81,11 @@ def test_log_axis_rejects_crossing_uncertainty():
             {"x_min_text": "3", "x_max_text": "1"},
             InvalidAxisLimitError,
         ),
+        (
+            GraphData(x=np.array([1.0, 2.0]), y=np.array([1.0, 2.0])),
+            {"y_max_text": "-5"},
+            InvalidAxisLimitError,
+        ),
     ],
 )
 def test_failed_graph_rendering_closes_matplotlib_figure(

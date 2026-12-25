@@ -577,6 +577,33 @@ def test_invalid_explicit_axis_limits_are_rejected(style, message) -> None:
     plt.close(figure)
 
 
+@pytest.mark.parametrize("logarithmic", [False, True])
+@pytest.mark.parametrize("axis", ["x", "y"])
+@pytest.mark.parametrize(("side", "value"), [("min", "100"), ("max", "0.01")])
+def test_single_axis_limit_beyond_the_automatic_range_is_rejected(
+    logarithmic, axis, side, value
+) -> None:
+    figure, axes = plt.subplots()
+    with pytest.raises(InvalidAxisLimitError, match=rf"{axis}-axis minimum .*automatic range: "):
+        render_static_plot(
+            figure,
+            axes,
+            "2D scatter",
+            np.array([1.0, 2.0]),
+            np.array([1.0, 2.0]),
+            "x",
+            "y",
+            {
+                "marker_size_2d": 3.0,
+                "opacity_2d": 0.5,
+                f"log_{axis}": logarithmic,
+                f"{axis}_{side}_text": value,
+            },
+            title="reversed",
+        )
+    plt.close(figure)
+
+
 @pytest.mark.parametrize(
     ("x", "y", "style", "expected_axis"),
     [

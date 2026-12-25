@@ -6,8 +6,10 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import pytest
 import streamlit as st
+import uproot
 from streamlit.testing.v1 import AppTest
 
 from root_explorer.app.plotting import PlotRequest
@@ -309,3 +311,71 @@ def test_relative_local_paths_are_used_as_absolute_paths(root_path, monkeypatch)
     context = at.session_state["data_context"]
     assert str(root_path) in repr(context)
     assert f"'{root_path.name}'" not in repr(context)
+
+
+def _open_object(at: AppTest, option: str) -> AppTest:
+    selector = next(item for item in at.selectbox if item.label == "Object to inspect")
+    selector.select(option).run()
+    return at.button(key="root_object_open").click().run()
+
+
+def _viewer_widget(at: AppTest, prefix: str, kind: str, label: str):
+    """Return a stored-object viewer widget; the Plotter uses some of the same labels."""
+
+    return next(
+        item
+        for item in at.get(kind)
+        if item.label == label and str(item.key).startswith(f"{prefix}_")
+    )
+
+
+@pytest.mark.parametrize("prefix", ["hist", "graph"])
+def test_limits_and_log_scales_belong_to_the_opened_object(tmp_path, prefix) -> None:
+    if prefix == "hist":
+        path = tmp_path / "histograms.root"
+        with uproot.recreate(path) as file:
+            file["first"] = np.histogram([1.0, 5.0], bins=10, range=(1, 11))
+            file["second"] = np.histogram([1002.0, 1005.0], bins=10, range=(1000, 1010))
+        options = ["first (TH1D)", "second (TH1D)"]
+    else:
+        path = OBJECTS_PATH
+        options = ["plain_graph (TGraph)", "symmetric_graph (TGraphErrors)"]
+    result_key = "root_histogram_result" if prefix == "hist" else "root_graph_result"
+
+    at = _open_object(_app(path), options[0])
+    _viewer_widget(at, prefix, "checkbox", "Log x-axis").check().run()
+    _viewer_widget(at, prefix, "checkbox", "Apply manual axis limits").check().run()
+    _viewer_widget(at, prefix, "text_input", "X minimum").input("1").run()
+    _viewer_widget(at, prefix, "text_input", "X maximum").input("10").run()
+    at.checkbox(key=f"{prefix}_grid").set_value(prefix == "hist").run()
+    at.button(key=f"{prefix}_make_plot").click().run()
+    assert at.session_state[result_key]["figure"].axes[0].get_xlim() == (1.0, 10.0)
+    # The settings stay in place while the object remains open.
+    assert _viewer_widget(at, prefix, "text_input", "X maximum").value == "10"
+
+    at = _open_object(at, options[1])
+    assert not at.exception
+    assert not _viewer_widget(at, prefix, "checkbox", "Log x-axis").value
+    assert not _viewer_widget(at, prefix, "checkbox", "Apply manual axis limits").value
+    axes = at.session_state[result_key]["figure"].axes[0]
+    assert axes.get_xscale() == "linear"
+    assert axes.get_xlim() != (1.0, 10.0)
+    # Presentation settings are shared.
+    assert at.checkbox(key=f"{prefix}_grid").value is (prefix == "hist")
+
+
+def test_colour_limits_belong_to_the_opened_histogram(tmp_path) -> None:
+    path = tmp_path / "histograms.root"
+    with uproot.recreate(path) as file:
+        for name in ("first", "second"):
+            file[name] = np.histogram2d([0.5, 1.5, 1.5], [0.5, 1.5, 1.5], bins=2)
+    at = _open_object(_app(path), "first (TH2D)")
+    _viewer_widget(at, "hist", "selectbox", "Colour map").select("Plasma").run()
+    _viewer_widget(at, "hist", "checkbox", "Log colour scale").check().run()
+    _viewer_widget(at, "hist", "text_input", "Colour minimum").input("0.5").run()
+
+    at = _open_object(at, "second (TH2D)")
+    assert not at.exception
+    assert _viewer_widget(at, "hist", "text_input", "Colour minimum").value == ""
+    assert not _viewer_widget(at, "hist", "checkbox", "Log colour scale").value
+    assert _viewer_widget(at, "hist", "selectbox", "Colour map").value == "Plasma"

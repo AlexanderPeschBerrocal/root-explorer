@@ -52,10 +52,11 @@ def _graph_controls(graph: GraphData, object_id: str) -> tuple[dict[str, Any], d
         "Figure height", 3.0, 12.0, 6.0, key="graph_fig_height"
     )
     style["display_dpi"] = 200
-    style["log_x"] = st.checkbox("Log x-axis", key="graph_log_x")
-    style["log_y"] = st.checkbox("Log y-axis", key="graph_log_y")
+    # Log scales and limits, like the labels, belong to this object.
+    style["log_x"] = st.checkbox("Log x-axis", key=f"graph_log_x_{object_id}")
+    style["log_y"] = st.checkbox("Log y-axis", key=f"graph_log_y_{object_id}")
     style["grid"] = st.checkbox("Grid", value=True, key="graph_grid")
-    manual = st.checkbox("Apply manual axis limits", key="graph_manual_limits")
+    manual = st.checkbox("Apply manual axis limits", key=f"graph_manual_limits_{object_id}")
     for key, title in (
         ("x_min_text", "X minimum"),
         ("x_max_text", "X maximum"),
@@ -63,7 +64,9 @@ def _graph_controls(graph: GraphData, object_id: str) -> tuple[dict[str, Any], d
         ("y_max_text", "Y maximum"),
     ):
         style[key] = (
-            st.text_input(title, key=f"graph_{key}", placeholder="Automatic") if manual else ""
+            st.text_input(title, key=f"graph_{key}_{object_id}", placeholder="Automatic")
+            if manual
+            else ""
         )
     st.markdown("#### Labels", anchors=False)
     labels = {

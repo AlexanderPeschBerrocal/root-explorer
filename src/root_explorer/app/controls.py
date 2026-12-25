@@ -450,13 +450,17 @@ def color_scale_controls(
     *,
     log_style_key: str | None = None,
     log_widget_key: str | None = None,
+    limit_suffix: str | None = None,
 ) -> dict[str, Any]:
     """Render the colour map, optional log scale and colour-limit controls.
 
     Shared by 2D histograms, persisted 2D histograms and coloured scatter plots
-    so that equivalent colour settings look and behave identically.
+    so that equivalent colour settings look and behave identically. ``limit_suffix``
+    replaces ``suffix`` in the keys of the colour limits, so that these can belong to
+    one object while the colour map is shared.
     """
 
+    limit_suffix = suffix if limit_suffix is None else limit_suffix
     style: dict[str, Any] = {}
     style["colorscale"] = st.selectbox(
         "Colour map", COLOR_SCALES, key=f"{prefix}_colorscale{suffix}"
@@ -473,11 +477,17 @@ def color_scale_controls(
     min_column, max_column = st.columns(2)
     with min_column:
         style["color_min_text"] = st.text_input(
-            "Colour minimum", value="", key=f"{prefix}_color_min{suffix}", placeholder="Automatic"
+            "Colour minimum",
+            value="",
+            key=f"{prefix}_color_min{limit_suffix}",
+            placeholder="Automatic",
         )
     with max_column:
         style["color_max_text"] = st.text_input(
-            "Colour maximum", value="", key=f"{prefix}_color_max{suffix}", placeholder="Automatic"
+            "Colour maximum",
+            value="",
+            key=f"{prefix}_color_max{limit_suffix}",
+            placeholder="Automatic",
         )
     return style
 
