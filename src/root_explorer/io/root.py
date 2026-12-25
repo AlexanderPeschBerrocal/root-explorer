@@ -25,7 +25,14 @@ from ..models import (
     RootObjectInfo,
     RootObjectKind,
 )
-from .source import SourcePath, SourceVersion, file_labels, is_remote_source, source_version
+from .source import (
+    SourcePath,
+    SourceVersion,
+    code_span,
+    file_labels,
+    is_remote_source,
+    source_version,
+)
 
 _ROOT_LEAFLIST_RE = re.compile(r"(?:[^:/]+(?:\[[^\]]+\])*/[BbSsIiFfDdLlOoGgCc](?::|$))+")
 
@@ -260,6 +267,9 @@ def read_error_reason(error: BaseException) -> str:
     fsspec's timeout error).
     """
 
+    if isinstance(error, FileSetError):
+        # Its message is complete, whereas the causes below do not name the file.
+        return str(error)
     chain = list(_error_chain(error))
     if any(isinstance(item, TimeoutError) for item in chain):
         return (
@@ -669,7 +679,7 @@ def _file_set_errors(label: str) -> Iterator[None]:
     try:
         yield
     except Exception as exc:
-        raise FileSetError(f"`{label}`: {read_error_reason(exc)}") from exc
+        raise FileSetError(f"{code_span(label)}: {read_error_reason(exc)}") from exc
 
 
 def get_container_availability(paths: tuple[str, ...]) -> tuple[EventContainerAvailability, ...]:
@@ -700,10 +710,10 @@ def _cached_container_availability(
         for label, containers in zip(labels, per_file, strict=True):
             other = containers.get(name)
             if other is None:
-                problems.append(f"missing in `{label}`")
+                problems.append(f"missing in {code_span(label)}")
             elif other.kind != info.kind:
                 kind = event_container_kind_from_info(other)
-                problems.append(f"{kind} in `{label}`")
+                problems.append(f"{kind} in {code_span(label)}")
         result.append(EventContainerAvailability(info, tuple(problems)))
     return tuple(result)
 
@@ -738,6 +748,7 @@ def _cached_file_set_schema(
             continue
         compared.append(label)
         for field in field_info:
+            # A TTree can contain several branches of the same name.
             first_info.setdefault(field.name, field)
             types.setdefault(field.name, {}).setdefault(_field_type(field), []).append(label)
     excluded = {}
@@ -745,8 +756,8 @@ def _cached_file_set_schema(
         reasons = []
         if len(by_type) > 1:
             reasons = [f"{kind} in {_name_files(labels)}" for kind, labels in by_type.items()]
-        if sum(len(labels) for labels in by_type.values()) < len(compared):
-            present = {label for labels in by_type.values() for label in labels}
+        present = {label for labels in by_type.values() for label in labels}
+        if len(present) < len(compared):
             missing = [label for label in compared if label not in present]
             reasons.append(f"missing in {_name_files(missing)}")
         if reasons:
@@ -764,8 +775,9 @@ def _cached_file_set_schema(
 def _name_files(labels: Sequence[str], limit: int = 3) -> str:
     """Name the first files and count the rest."""
 
+    labels = list(dict.fromkeys(labels))
     rest = len(labels) - limit
-    named = ", ".join(f"`{label}`" for label in labels[:limit])
+    named = ", ".join(map(code_span, labels[:limit]))
     return named + (f" and {rest:,} more" if rest > 0 else "")
 
 
@@ -824,7 +836,7 @@ def _field_read_error(
         location = f"{event_container_kind(container)} {location}"
     return FieldReadError(
         f"Could not read {item_name} `{field_name}` of {location} in "
-        f"`{_source_name(path)}` ({entries}): {read_error_reason(error)}"
+        f"{code_span(_source_name(path))} ({entries}): {read_error_reason(error)}"
     )
 
 

@@ -28,7 +28,8 @@ the read range covers are opened, once for each branch that is read.
 ROOT Explorer caches file catalogues, field metadata, read data, event rankings
 and parsed GDML geometry so that repeated interactions stay fast. Cache entries
 for **local files** are tied to the file's path, modification time and size.
-For a directory or pattern, added and removed files are noticed as well.
+For a directory or pattern, added and removed files are noticed as well. The search is
+therefore repeated on every interaction; avoid `**` above very large directory trees.
 If a ROOT or GDML file is regenerated or replaced at the same path, the next
 interaction reads it again automatically, and plots and rankings created from
 the previous version are discarded; no restart is needed. If a file disappears

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import glob
 import os
 import subprocess
@@ -143,10 +144,83 @@ def test_links_to_another_match_are_read_once(tmp_path) -> None:
     (tmp_path / "z.root").hardlink_to(tmp_path / "run1.root")
     resolved = resolve_local_source(str(tmp_path))
     assert _names(resolved.path) == ["run1.root"]
+    # A link to the directory itself does not change the choice.
+    outside = tmp_path.with_name(f"{tmp_path.name}_link")
+    outside.symlink_to(tmp_path)
+    assert _names(resolve_local_source(str(outside)).path) == ["run1.root"]
     assert [Path(path).name for path in resolved.duplicates] == ["latest.root", "z.root"]
     at = _app(tmp_path)
     assert "Entries/events: **5**" in _texts(at.markdown)
     assert "links to files listed above: `latest.root`, `z.root`" in _texts(at.caption)
+
+
+def test_linked_directories_are_named_with_their_path(tmp_path) -> None:
+    _write(tmp_path / "data" / "job_2" / "out.root", {"x": np.ones(5)})
+    (tmp_path / "data" / "a_latest").symlink_to("job_2")
+    (tmp_path / "link").symlink_to("data")
+    for start in ("data", "link"):
+        resolved = resolve_local_source(str(tmp_path / start / "*" / "out.root"))
+        assert resolved.path == (str(tmp_path / start / "job_2" / "out.root"),)
+        assert resolved.duplicates == (str(tmp_path / start / "a_latest" / "out.root"),)
+    at = _app(tmp_path / "data" / "*" / "out.root")
+    assert "links to files listed above: `a_latest/out.root`" in _texts(at.caption)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "suggestion"),
+    [("*/", "*"), ("*/.", "*"), ("run_*", "run_*"), ("run_*/", "run_*"), ("**/", "**")],
+)
+def test_patterns_for_directories_do_not_open_files(tmp_path, pattern, suggestion) -> None:
+    (tmp_path / "top.root").touch()
+    for index in range(2):
+        (tmp_path / f"run_{index}").mkdir()
+        (tmp_path / f"run_{index}" / "out.root").touch()
+    with pytest.raises(SourceUnavailableError) as error:
+        resolve_local_source(f"{tmp_path}{os.sep}{pattern}")
+    better = str(tmp_path / suggestion / "*.root")
+    assert str(error.value).endswith(f"in the matching directories, use `{better}`")
+    assert len(_resolve(better)) >= 2
+
+
+def test_a_trailing_slash_without_matches_gets_no_suggestion(tmp_path) -> None:
+    with pytest.raises(SourceUnavailableError) as error:
+        resolve_local_source(f"{tmp_path}{os.sep}x*{os.sep}")
+    assert str(error.value) == f"No ROOT files (`*.root`) match: `{tmp_path}{os.sep}x*{os.sep}`"
+
+
+@pytest.mark.parametrize("pattern", ["*/*.root", "**/*.root", "**"])
+@pytest.mark.parametrize(
+    ("code", "reported"), [(errno.ESTALE, True), (errno.EIO, True), (errno.ENOENT, False)]
+)
+def test_directories_with_system_errors_are_reported(
+    tmp_path, monkeypatch, pattern, code, reported
+) -> None:
+    for name in ("run_1", "run_2"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "out.root").touch()
+    scandir = os.scandir
+
+    def failing(path):
+        if str(path).endswith("run_2"):
+            raise OSError(code, os.strerror(code))
+        return scandir(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", failing)
+        resolved = resolve_local_source(str(tmp_path / pattern))
+    assert resolved.path == (str(tmp_path / "run_1" / "out.root"),)
+    assert resolved.unreadable == ((str(tmp_path / "run_2"),) if reported else ())
+
+
+def test_self_links_and_inaccessible_link_targets(locked_directory) -> None:
+    parent = locked_directory.parent
+    (parent / "loop").symlink_to("loop")
+    assert resolve_local_source(str(parent / "*" / "*.root")).unreadable == (str(locked_directory),)
+    (locked_directory.parent.parent / "far").mkdir()
+    link = locked_directory.parent.parent / "far" / "into"
+    link.symlink_to(locked_directory / "deeper")
+    (link.parent / "a.root").touch()
+    assert resolve_local_source(str(link.parent / "**")).unreadable == (str(link),)
 
 
 @pytest.fixture
@@ -167,7 +241,7 @@ def test_patterns_name_directories_without_permission(locked_directory, pattern)
     assert len(resolved.path) == 1
     assert resolved.unreadable == (str(locked_directory),)
     at = _app(locked_directory.parent / pattern)
-    assert f"No permission to read: `{locked_directory}`" in _texts(at.warning)
+    assert f"Could not be searched: `{locked_directory}`" in _texts(at.warning)
 
 
 @pytest.mark.parametrize("mode", [0o400, 0o100])
@@ -259,7 +333,7 @@ def test_paths_without_permission_are_not_called_missing(locked_directory) -> No
     for name in ("", "a.root", "*.root"):
         with pytest.raises(SourceUnavailableError, match=r"Cannot access .*Permission denied"):
             resolve_local_source(str(locked_directory / name))
-    with pytest.raises(SourceUnavailableError, match="no permission to read"):
+    with pytest.raises(SourceUnavailableError, match="could not be searched"):
         resolve_local_source(str(locked_directory.parent / "s*" / "a.root"))
 
 
@@ -464,11 +538,53 @@ def test_app_starts_with_a_shared_container_and_names_the_others(tmp_path) -> No
     assert "`AExtra` cannot be read as one dataset" in _texts(at.error)
 
 
-def test_app_names_an_unreadable_file(tree_directory) -> None:
-    (tree_directory / "part_1.root").write_bytes(b"not a ROOT file at all")
+@pytest.mark.parametrize("name", ["part_0.root", "part_1.root", "part_2.root"])
+@pytest.mark.parametrize("content", [b"not a ROOT file at all", b""])
+def test_app_names_an_unreadable_file(tree_directory, name, content) -> None:
+    (tree_directory / name).write_bytes(content)
     at = _app(tree_directory)
     assert not at.exception
-    assert "`part_1.root`" in _texts(at.error)
+    assert f"Could not open `{name}`: " in _texts(at.error)
+
+
+@pytest.mark.parametrize("name", ["a.root", "b.root"])
+def test_app_names_a_file_with_incomplete_metadata(tmp_path, name) -> None:
+    for file in ("a.root", "b.root", "c.root"):
+        _write(tmp_path / file, {"x": np.arange(1000.0)}, "RNTuple")
+    content = (tmp_path / name).read_bytes()
+    (tmp_path / name).write_bytes(content[: len(content) // 2])
+    at = _app(tmp_path)
+    assert not at.exception
+    errors = _texts([*at.error, *at.warning])
+    assert f"`{name}`: The file is truncated or incomplete" in errors
+    assert ".." not in errors
+
+
+def test_a_repeated_branch_name_does_not_hide_a_missing_branch(tmp_path, monkeypatch) -> None:
+    _write(tmp_path / "a.root", {"x": np.ones(2), "y": np.ones(2)})
+    _write(tmp_path / "b.root", {"y": np.ones(2)})
+    field_info = root_io.container_field_info
+    # Uproot cannot write a TTree with two branches of the same name.
+    monkeypatch.setattr(root_io, "container_field_info", lambda tree: field_info(tree) * 2)
+    schema = root_io.get_file_set_schema(_resolve(str(tmp_path)), "Events")
+    assert schema.excluded == {"x": "missing in `b.root`"}
+
+
+def test_object_browser_shows_the_first_file(tmp_path) -> None:
+    for name in ("first", "second"):
+        with uproot.recreate(tmp_path / f"{name}.root") as root_file:
+            root_file.mktree("Events", {"x": np.float64}).extend({"x": np.ones(2)})
+            root_file[f"only_{name}"] = np.histogram([1.0, 2.0])
+    at = _app(tmp_path)
+    options = " ".join(str(option) for box in at.selectbox for option in box.options)
+    assert "only_first" in options
+    assert "only_second" not in options
+
+
+def test_names_with_backticks_are_shown_unchanged(tmp_path) -> None:
+    for name in ("a`b.root", "c.root"):
+        _write(tmp_path / name, {"x": np.ones(2)})
+    assert "order: `` a`b.root `` … `c.root`" in _texts(_app(tmp_path).caption)
 
 
 # --- Application --------------------------------------------------------------------------
@@ -592,8 +708,14 @@ def test_app_explains_a_pattern_without_matches(tmp_path) -> None:
 # --- Export -------------------------------------------------------------------------------
 
 
-def test_exported_script_reads_all_files_without_root_explorer(tree_directory, tmp_path) -> None:
+# The three files hold the entries 0-11, 12-18 and 19-38.
+@pytest.mark.parametrize(("start", "stop"), [(0, 39), (14, 17), (15, 30), (19, 20)])
+def test_exported_script_reads_all_files_without_root_explorer(
+    tree_directory, tmp_path, start, stop
+) -> None:
     at = _app(tree_directory)
+    next(item for item in at.number_input if item.label == "entry stop").set_value(stop).run()
+    next(item for item in at.number_input if item.label == "entry start").set_value(start).run()
     at.selectbox(key="x_branch").select("Muon_pt").run()
     at.button(key="plot_make").click().run()
     code = at.session_state["plot_result"]["code"]
@@ -602,7 +724,7 @@ def test_exported_script_reads_all_files_without_root_explorer(tree_directory, t
     assert "root_explorer." not in code
     figure = at.session_state["plot_result"]["figure"]
     heights = [patch.get_height() for patch in figure.axes[0].patches]
-    assert sum(heights) == ak.count(_expected(tree_directory, "Muon_pt"))
+    assert sum(heights) == ak.count(_expected(tree_directory, "Muon_pt")[start:stop])
 
     script = tmp_path / "plot.py"
     check = (

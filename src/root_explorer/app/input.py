@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from contextlib import nullcontext
 from itertools import accumulate
-from pathlib import Path
 from typing import Literal
 
 import streamlit as st
@@ -76,7 +75,7 @@ def render_data_input() -> RootFileContext:
         uploaded = st.file_uploader("Upload ROOT file", type=["root"])
         if uploaded is not None:
             root_path = store_uploaded_file(uploaded)
-            st.caption(f"Uploaded copy: `{root_path}`")
+            st.caption(f"Uploaded copy: {code_span(root_path)}")
 
     if not root_path:
         st.info("Provide a ROOT file to begin.")
@@ -113,11 +112,13 @@ def render_data_input() -> RootFileContext:
 
     try:
         with st.spinner("Reading the ROOT file catalogue…"):
+            # Several files are opened together first, because its errors name the file.
+            shared = None if isinstance(source, str) else get_container_availability(source)
             catalogue = get_root_catalogue(root_path)
             availability = (
                 tuple(EventContainerAvailability(info) for info in event_container_infos(catalogue))
-                if isinstance(source, str)
-                else get_container_availability(source)
+                if shared is None
+                else shared
             )
     except FileSetError as exc:
         st.error(f"Could not open {exc}")
@@ -144,7 +145,7 @@ def render_data_input() -> RootFileContext:
     container_kind = event_container_kind_from_info(selected.info)
     if selected.problems:
         st.error(
-            f"`{event_container_name}` cannot be read as one dataset: "
+            f"{code_span(event_container_name)} cannot be read as one dataset: "
             f"{_shortened(selected.problems)}. Choose another event container or a pattern "
             "that matches only suitable files."
         )
@@ -153,7 +154,9 @@ def render_data_input() -> RootFileContext:
     if incomplete:
         st.caption(
             "Not in all files: "
-            + "; ".join(f"`{item.info.path}` ({_shortened(item.problems)})" for item in incomplete)
+            + "; ".join(
+                f"{code_span(item.info.path)} ({_shortened(item.problems)})" for item in incomplete
+            )
             + "."
         )
     try:
@@ -220,18 +223,20 @@ def _show_matched_files(files: tuple[str, ...], resolved: ResolvedSource) -> Non
 
     labels = file_labels(files)
     if len(files) == 1:
-        st.caption(f"Matched **1** ROOT file: `{labels[0]}`")
+        st.caption(f"Matched **1** ROOT file: {code_span(labels[0])}")
     else:
         st.caption(
             f"Matched **{len(files):,}** ROOT files, read in this order: "
-            f"`{labels[0]}` … `{labels[-1]}`"
+            f"{code_span(labels[0])} … {code_span(labels[-1])}"
         )
     if resolved.duplicates:
-        names = _shortened(tuple(code_span(Path(path).name) for path in resolved.duplicates))
+        # Relative paths, if the bare names would not tell the links from the files.
+        links = file_labels((*files, *resolved.duplicates))[len(files) :]
+        names = _shortened(tuple(map(code_span, links)))
         st.caption(f"Not read again, because they are links to files listed above: {names}.")
     if resolved.unreadable:
         names = _shortened(tuple(map(code_span, resolved.unreadable)))
-        st.warning(f"The dataset may be incomplete. No permission to read: {names}.")
+        st.warning(f"The dataset may be incomplete. Could not be searched: {names}.")
     if resolved.invalid:
         names = _shortened(tuple(map(code_span, resolved.invalid)))
         st.warning(
@@ -264,7 +269,7 @@ def _show_file_set_notes(
     )
     st.caption(f"The read range covers {covered:,} of {len(paths):,} files.")
     if schema.empty_files:
-        names = _shortened(tuple(f"`{label}`" for label in schema.empty_files))
+        names = _shortened(tuple(map(code_span, schema.empty_files)))
         st.caption(f"Without entries, so their {item_plural} are not compared: {names}.")
     if schema.excluded:
         st.warning(
@@ -279,7 +284,9 @@ def _show_file_set_notes(
             st.expander(f"Excluded {item_plural}"),
             st.container(height=300 if len(schema.excluded) > 8 else "content"),
         ):
-            st.markdown("\n".join(f"- `{name}`: {why}" for name, why in schema.excluded.items()))
+            st.markdown(
+                "\n".join(f"- {code_span(name)}: {why}" for name, why in schema.excluded.items())
+            )
 
 
 def _without_event_data(
@@ -305,7 +312,7 @@ def _without_event_data(
     else:
         st.error(
             f"Could not read the selected {container_kind}: "
-            f"{read_error_reason(error) if error is not None else 'unknown error'}. "
+            f"{read_error_reason(error).rstrip('.') if error is not None else 'unknown error'}. "
             "You can still browse the other ROOT objects in this file."
         )
     return RootFileContext(root_path, catalogue, data=None, n_files=n_files)

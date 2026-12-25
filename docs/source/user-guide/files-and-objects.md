@@ -35,11 +35,12 @@ one dataset, without merging them:
 
 - `/data/my-sample/` reads the `.root` files directly inside the directory.
 - `/data/my-sample/run_*.root` reads the files that match. `**` matches any number of
-  directories, for example `/data/**/*.root`.
+  directories, for example `/data/**/*.root`. A pattern must match the files, not only
+  their directories: use `/data/run_*/*.root` instead of `/data/run_*/`.
 
 Files that do not end in `.root` and hidden files are ignored. A file that is matched
 several times through links is read once, and the sidebar names the links. Directories
-that a pattern cannot search for lack of permission are named in a warning. `**`
+that a pattern cannot search, for example for lack of permission, are named in a warning. `**`
 follows links to directories, but enters every directory only once. The sidebar reports how
 many files matched. They are read in alphabetical order, with numbers sorted by value,
 so `f_2.root` comes before `f_10.root`. Entry numbers continue across the files; this

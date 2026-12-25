@@ -22,6 +22,7 @@ ordered tuple of paths, see :func:`resolve_local_source`; a single file stays a 
 
 from __future__ import annotations
 
+import errno
 import fnmatch
 import glob
 import hashlib
@@ -85,7 +86,7 @@ class ResolvedSource:
     """The files that an input names, and what the user should know about them.
 
     ``duplicates`` are matches that are links to another match and are not read again.
-    ``unreadable`` are directories that could not be searched, and ``invalid`` are
+    ``unreadable`` are paths that could not be searched, and ``invalid`` are
     files whose path is not valid text, which neither Streamlit nor scripts can handle.
     """
 
@@ -101,7 +102,8 @@ def resolve_local_source(text: str) -> ResolvedSource:
     An existing file is always taken literally, even if its name contains wildcard
     characters. A directory stands for the ``.root`` files directly inside it, without
     hidden files. Anything else with wildcard characters is a pattern, in which ``**``
-    matches any number of directories. Files not ending in ``.root`` are ignored in
+    matches any number of directories. As in a shell, a pattern ending in a slash
+    matches directories only and therefore names no file. Files not ending in ``.root`` are ignored in
     directories and patterns. The order is alphabetical, with numbers sorted by value.
     """
 
@@ -121,7 +123,12 @@ def resolve_local_source(text: str) -> ResolvedSource:
             raise SourceUnavailableError(f"Cannot access {code_span(text)}: {reason}.") from exc
         is_directory = False
     search = _PatternSearch()
-    found = search.files_in(text) if is_directory else search.expand(text)
+    # Path() ignores a slash or "/." at the end, which allows directories only.
+    only_directories = not is_directory and os.path.basename(text) in {"", "."}
+    if is_directory:
+        found = search.files_in(text)
+    else:
+        found = search.expand(text, only_directories=only_directories)
     # A dangling link is kept, so that it is reported instead of silently dropped.
     matches = {
         os.path.abspath(match)
@@ -135,9 +142,12 @@ def resolve_local_source(text: str) -> ResolvedSource:
         where = "in directory" if is_directory else "match"
         message = f"No ROOT files (`*.root`) {where}: {code_span(text)}"
         if unreadable:
-            message += f" (no permission to read: {', '.join(map(code_span, unreadable))})"
+            message += f" (could not be searched: {', '.join(map(code_span, unreadable))})"
         if left_out:
             message += f" (invalid characters in the name: {', '.join(map(code_span, left_out))})"
+        if not is_directory and any(map(os.path.isdir, found)):
+            inside = os.path.join(os.path.dirname(text) if only_directories else text, "*.root")
+            message += f". To read the files in the matching directories, use {code_span(inside)}"
         raise SourceUnavailableError(message)
     files, duplicates = _without_duplicates(sorted(matches - invalid, key=_natural_key))
     return ResolvedSource(files, duplicates, unreadable, left_out)
@@ -163,13 +173,13 @@ class _PatternSearch:
     def __init__(self) -> None:
         self.unreadable: set[str] = set()
 
-    def expand(self, pattern: str) -> list[str]:
+    def expand(self, pattern: str, *, only_directories: bool = False) -> list[str]:
         parts = Path(pattern).parts
         paths = [""]
         for index, part in enumerate(parts):
             if part == "**":
                 paths = self._directories_below(paths)
-                if index == len(parts) - 1:
+                if index == len(parts) - 1 and not only_directories:
                     return [file for path in paths for file in self.files_in(path)]
             elif glob.has_magic(part):
                 paths = [
@@ -181,7 +191,7 @@ class _PatternSearch:
                 ]
             else:
                 paths = [os.path.join(path, part) for path in paths if self._has(path, part)]
-        return paths
+        return [path for path in paths if os.path.isdir(path)] if only_directories else paths
 
     def files_in(self, directory: str) -> list[str]:
         """Return the entries of a directory that are neither hidden nor directories."""
@@ -197,21 +207,27 @@ class _PatternSearch:
             with os.scandir(directory or ".") as entries:
                 found = list(entries)
             if not os.access(directory or ".", os.X_OK):
-                raise PermissionError
-        except PermissionError:
-            self.unreadable.add(os.path.abspath(directory))
+                raise PermissionError(errno.EACCES, "Permission denied")
+        except OSError as exc:
+            self._report(directory, exc)
             return []
-        except OSError:
-            return []  # Not a directory, or it has just been removed.
         return found
+
+    def _report(self, path: str, exc: OSError) -> None:
+        """Remember a path that may hide files, unless it is certain that it does not."""
+
+        # Not a directory, just removed, a link to itself, or a name that cannot exist.
+        harmless = {errno.ENOTDIR, errno.ENOENT, errno.ELOOP, errno.ENAMETOOLONG}
+        if exc.errno not in harmless:
+            self.unreadable.add(os.path.abspath(path))
 
     def _has(self, directory: str, name: str) -> bool:
         try:
             os.lstat(os.path.join(directory, name))
-        except PermissionError:
-            self.unreadable.add(os.path.abspath(directory))
+        except ValueError:
             return False
-        except (OSError, ValueError):
+        except OSError as exc:
+            self._report(directory, exc)
             return False
         return True
 
@@ -229,7 +245,8 @@ class _PatternSearch:
             directory = pending.pop() if pending else links.pop(0)
             try:
                 status = os.stat(directory or ".")
-            except OSError:
+            except OSError as exc:
+                self._report(directory, exc)
                 continue
             identity = (status.st_dev, status.st_ino)
             if identity in seen or not stat.S_ISDIR(status.st_mode):
@@ -237,9 +254,14 @@ class _PatternSearch:
             seen.add(identity)
             found.append(directory)
             for entry in self._entries(directory):
-                if not entry.name.startswith(".") and _is_directory(entry):
-                    target = links if entry.is_symlink() else pending
-                    target.append(os.path.join(directory, entry.name))
+                if entry.name.startswith("."):
+                    continue
+                path = os.path.join(directory, entry.name)
+                try:
+                    if entry.is_dir():
+                        (links if entry.is_symlink() else pending).append(path)
+                except OSError as exc:
+                    self._report(path, exc)
         return found
 
 
@@ -251,7 +273,18 @@ def _is_directory(entry: os.DirEntry[str]) -> bool:
 
 
 def _without_duplicates(paths: list[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Keep every physical file once, preferring its own name to that of a link."""
+    """Keep every physical file once, preferring its own name to that of a link.
+
+    Only links below the directory shared by all paths count: how that directory itself
+    was reached must not change the choice, and with it the order of the files.
+    """
+
+    common = os.path.commonpath([os.path.dirname(path) for path in paths])
+    real_common = os.path.realpath(common)
+
+    def is_own_name(path: str) -> bool:
+        own_name = os.path.normpath(os.path.join(real_common, os.path.relpath(path, common)))
+        return os.path.realpath(path) == own_name
 
     chosen: dict[object, str] = {}
     for path in paths:
@@ -260,10 +293,7 @@ def _without_duplicates(paths: list[str]) -> tuple[tuple[str, ...], tuple[str, .
             identity: object = (status.st_dev, status.st_ino)
         except OSError:
             identity = path
-        if identity not in chosen or (
-            os.path.realpath(path) == path
-            and os.path.realpath(chosen[identity]) != chosen[identity]
-        ):
+        if identity not in chosen or (is_own_name(path) and not is_own_name(chosen[identity])):
             chosen[identity] = path
     kept = set(chosen.values())
     return (
