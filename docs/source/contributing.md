@@ -5,7 +5,9 @@ Python 3.12 (3.12.4 or later) is the supported interpreter; CI tests both that
 floor and the release shipped in the Docker image. The committed
 `uv.lock` is the source of resolved dependencies for CI and Docker, while
 `pyproject.toml` maintains broad compatibility requirements for ordinary
-installations.
+installations. The `Oldest packages` job of the test workflow runs the suite with
+the lowest version that `pyproject.toml` allows for each direct dependency. If a
+change needs a newer version, raise that minimum, run `uv lock`, and commit both files.
 
 ```bash
 uv sync --locked

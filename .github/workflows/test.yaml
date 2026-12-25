@@ -71,3 +71,52 @@ jobs:
 
       - name: Run test suite
         run: MPLBACKEND=Agg uv run --no-sync pytest -q -n auto --cov=root_explorer --cov-report=term-missing
+
+  oldest-packages:
+    name: Oldest packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Install uv and Python 3.12
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: uv.lock
+          enable-cache: true
+
+      # Not from uv.lock: the lowest allowed version of each direct dependency, with
+      # current versions of their own dependencies and of the test tools.
+      - name: Install the oldest allowed packages
+        run: |
+          uv venv
+          uv pip install --resolution lowest-direct -r pyproject.toml
+          uv pip install --group test
+          uv pip install --no-deps -e .
+
+      - name: Check that the minimum versions are installed
+        run: |
+          .venv/bin/python - <<'PY'
+          import re
+          import tomllib
+          from importlib.metadata import version
+          from pathlib import Path
+
+          from packaging.version import Version
+
+          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+          wrong = []
+          for requirement in project["dependencies"]:
+              match = re.match(r"([\w.-]+)>=([\w.]+)", requirement)
+              assert match, f"{requirement} needs a minimum version"
+              name, minimum = match.groups()
+              print(f"{name}: minimum {minimum}, installed {version(name)}")
+              if Version(version(name)) != Version(minimum):
+                  wrong.append(name)
+          assert not wrong, f"Not at the minimum version: {', '.join(wrong)}"
+          PY
+
+      - name: Run test suite
+        run: MPLBACKEND=Agg uv run --no-sync pytest -q -n auto
