@@ -86,7 +86,7 @@ def test_ranking_reductions_agree_with_plot_reductions(monkeypatch, mode) -> Non
     """The ranking re-implements reduce_per_event; both must stay in agreement (#170)."""
     from root_explorer.analysis.arrays import reduce_per_event
 
-    data = ak.Array([[1.0, -2.0], [], [3.0], None, [None, 5.0], [0.0, 0.0, 7.5]])
+    data = ak.Array([[1.0, -2.0], [], [3.0], None, [None, 5.0], [0.0, np.nan, 7.5], [np.nan]])
     monkeypatch.setattr(ranking, "read_field", lambda *args: data)
     monkeypatch.setattr(ranking, "source_version", lambda path: ("local", path, 0, 0))
     _, values = ranking.compute_event_metric(

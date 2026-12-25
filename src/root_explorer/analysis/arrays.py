@@ -187,9 +187,9 @@ def multiplicity_per_event(arr: Any) -> np.ndarray:
         counts = ak.fill_none(ak.num(arr, axis=1), np.nan)
         return np.asarray(ak.to_numpy(counts)).astype(float)
     except Exception:
-        # Scalar event-level branch: multiplicity is one value per event.
+        # Scalar event-level branch: one value per event, or none if it is missing.
         try:
-            return np.ones(len(arr), dtype=float)
+            return np.where(ak.to_numpy(ak.is_none(arr)), np.nan, 1.0)
         except Exception:
             return np.array([], dtype=float)
 
@@ -218,7 +218,8 @@ def nth_per_event(arr: Any, index: int) -> np.ndarray:
 def reduce_per_event(arr: Any, mode: str) -> np.ndarray:
     require_scalar_collection(arr, f"{mode} per event")
     try:
-        values = ak.values_astype(arr, np.float64)
+        # A stored NaN counts as a missing value, as everywhere else.
+        values = ak.nan_to_none(ak.values_astype(arr, np.float64))
         if mode == "sum":
             out = ak.sum(values, axis=1)
         elif mode == "mean":
@@ -230,8 +231,7 @@ def reduce_per_event(arr: Any, mode: str) -> np.ndarray:
         else:
             raise ValueError(mode)
         # Reductions skip missing values inside a collection; a missing collection
-        # gives a missing (NaN) result instead of being treated as empty. NaN
-        # values propagate through sum and mean but are skipped by max and min.
+        # gives a missing (NaN) result instead of being treated as empty.
         return np.asarray(ak.to_numpy(ak.fill_none(out, np.nan))).astype(float)
     except Exception:
         return safe_float_array(to_numpy_flat(arr))

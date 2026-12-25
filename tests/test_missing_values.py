@@ -447,10 +447,9 @@ def test_per_event_reductions_of_crafted_collections(consistency_path) -> None:
 
     nan, inf = float("nan"), float("inf")
     np.testing.assert_array_equal(values(mode="multiplicity"), [nan, 0, 3, 3, 1, 2])
-    # Missing values inside a collection are skipped; NaN values propagate
-    # through sum and mean but are ignored by max and min.
-    np.testing.assert_array_equal(values(mode="sum"), [nan, 0, 4, nan, 0, 3])
-    np.testing.assert_array_equal(values(mode="mean"), [nan, nan, 2, nan, nan, 1.5])
+    # Missing values and stored NaN values inside a collection are skipped.
+    np.testing.assert_array_equal(values(mode="sum"), [nan, 0, 4, 7, 0, 3])
+    np.testing.assert_array_equal(values(mode="mean"), [nan, nan, 2, 3.5, nan, 1.5])
     np.testing.assert_array_equal(values(mode="max"), [nan, -inf, 3, 5, -inf, 4])
     np.testing.assert_array_equal(values(mode="min"), [nan, inf, 1, 2, inf, -1])
     np.testing.assert_array_equal(values(mode="nth", index=1), [nan, nan, nan, nan, nan, -1])
@@ -473,3 +472,30 @@ def test_single_event_reductions_do_not_use_the_entry_range_cache(root_path, mon
             evaluate_variable(spec, str(root_path), "Events", 0, 12, event)
     # Stepping through events must not evict the Plotter's full-range reads.
     assert range_reads == []
+
+
+def test_multiplicity_of_a_missing_scalar_is_missing() -> None:
+    from root_explorer.analysis.arrays import multiplicity_per_event
+
+    optional = ak.Array([1.0, None, float("nan"), 0.0])
+    np.testing.assert_array_equal(multiplicity_per_event(optional), [1, np.nan, 1, 1])
+    np.testing.assert_array_equal(multiplicity_per_event(ak.Array([2, 3])), [1, 1])
+    np.testing.assert_array_equal(multiplicity_per_event(np.array([1.0, 2.0])), [1, 1])
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("sum", [6, 0, 0]),
+        ("mean", [3, None, None]),
+        ("max", [5, None, None]),
+        ("min", [1, None, None]),
+    ],
+)
+def test_reductions_skip_stored_nan(mode, expected) -> None:
+    from root_explorer.analysis.arrays import reduce_per_event
+
+    nan = float("nan")
+    values = reduce_per_event(ak.Array([[1.0, nan, 5.0], [nan], []]), mode)
+    finite = [float(value) if np.isfinite(value) else None for value in values]
+    assert finite == expected

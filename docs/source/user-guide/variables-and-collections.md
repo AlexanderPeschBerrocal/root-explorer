@@ -26,7 +26,8 @@ Non-finite results are excluded from the plotted sample. Consequently, a sum
 histogram can include an empty event at zero while a mean histogram omits it.
 `nth` does not sort objects: index 0 is the first stored object, not necessarily
 the highest-momentum object. An out-of-range index is missing. For an event-level
-scalar, index 0 returns that scalar and later indices are missing.
+scalar, index 0 returns that scalar and later indices are missing. The multiplicity
+of an event-level scalar is 1, or missing if the scalar itself is missing.
 
 **Reductions happen before cuts**, on the original collection in the selected
 read range. For example, summing `Muon_pt` and then cutting on `MET_pt` selects
@@ -88,8 +89,9 @@ value is never paired with a value from a different event or object:
   range-cut failures are not included in that count. A clear message appears if
   no values remain. Exported Python scripts apply the same selection and reject
   empty selections with the same explanation.
-- Per-event reductions skip missing values inside a collection, so the mean of
-  `[1, missing]` is 1. A missing whole collection gives a missing result, which
+- Sum, mean, max and min per event skip missing values inside a collection, so the
+  mean of `[1, missing]` is 1. A stored `NaN` counts as missing. If all values are
+  missing, the result is the one of an empty collection. A missing whole collection gives a missing result, which
   is excluded, whereas an empty collection keeps its documented value, for
   example a multiplicity and sum of 0.
 - Event rankings keep the original event number for every value; events whose

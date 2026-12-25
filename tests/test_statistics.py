@@ -258,3 +258,26 @@ def test_weighted_quantile_ties_take_the_lower_value(percentile, expected) -> No
     values = np.array([4.0, 2.0, 1.0, 3.0])
     weights = np.full(4, 2.0)
     assert calculate_quantile_result(values, percentile, weights).value == expected
+
+
+@pytest.mark.parametrize("scale", [1.0, 10.0, 1e-7])
+def test_weighted_quantile_reaches_exact_ties(scale) -> None:
+    result = calculate_quantile_result(
+        np.array([0.0, 1.0, 2.0]), 50.0, scale * np.array([0.1, 0.7, 0.8])
+    )
+    assert result.value == 1.0
+
+
+def test_weighted_quantiles_match_exact_arithmetic() -> None:
+    rng = np.random.default_rng(198)
+    for _ in range(2000):
+        tenths = rng.integers(1, 12, size=rng.integers(2, 40))
+        percentile = int(rng.integers(0, 101))
+        exact = 100 * np.cumsum(tenths) >= percentile * tenths.sum()
+        result = calculate_quantile_result(np.arange(len(tenths)), float(percentile), tenths / 10)
+        assert result.value == np.argmax(exact)
+
+
+def test_small_weights_are_not_taken_for_rounding() -> None:
+    weights = np.array([0.5, 1e-13, 0.5])
+    assert calculate_quantile_result(np.arange(3), 50.0, weights).value == 1.0
