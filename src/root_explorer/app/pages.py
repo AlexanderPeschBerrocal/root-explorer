@@ -70,7 +70,9 @@ def render_field_browser(context: DataContext) -> None:
 
     st.markdown("#### Collections", anchors=False)
     st.dataframe(
-        collection_summary(context.field_info, item_name=item_name), width="stretch", height="auto"
+        collection_summary(context.field_info, item_plural=item_plural),
+        width="stretch",
+        height="auto",
     )
 
 
@@ -289,6 +291,7 @@ def render_help_tab(context: DataContext) -> None:
     """Render the user-facing quick guide for the selected container type."""
 
     item_name = context.data_item_name
+    item_plural = context.data_item_plural
     st.markdown(f"For detailed guides and explanations, see the [full documentation]({DOCS_URL}).")
     st.subheader("How to use this app", anchor=False)
     st.markdown(
@@ -297,7 +300,7 @@ def render_help_tab(context: DataContext) -> None:
 1. Choose a ROOT file, event container (TTree or RNTuple), and read range in the sidebar. Start with a small range, then increase it once the plot setup looks right.
 2. Use the **Plotter** tab for histogram or scatter plots over the selected entry range.
 3. Use the **Event inspection** tab to inspect one event at a time. The ranking tool can help find events with large multiplicities, sums, extrema, or threshold counts.
-4. Pick variables from the {item_name} selectors. Besides direct {item_name}s, the app can derive absolute values, 3D magnitudes, `r`, `phi`, `eta`, massless and massive energies, single-particle invariant masses, ratios, sums, differences, products, `delta phi`, `delta eta`, and `delta R`.
+4. Pick variables from the {item_name} selectors. Besides direct {item_plural}, the app can derive absolute values, 3D magnitudes, `r`, `phi`, `eta`, massless and massive energies, single-particle invariant masses, ratios, sums, differences, products, `delta phi`, `delta eta`, and `delta R`.
 5. Click **Make plot** (shortcut **P**) or **Make event plot** (shortcut **Shift+P**) after changing settings. The output area keeps showing the most recently generated plot until you make a new one; a notice says when the settings no longer match the displayed plot.
 6. Titles and axis labels of static plots support math between dollar signs, for example `$p_T$ [GeV]`. Interactive 3D plots show labels literally.
 
@@ -307,7 +310,7 @@ def render_help_tab(context: DataContext) -> None:
 - For object collections, direct {item_name} values are flattened for plotting.
 - In the Plotter, **Multiplicity per event**, **nth object per event**, and per-event reductions such as sum, mean, max, and min are useful for turning jagged collections into one value per event. They are also available for point colours and cuts, where the event's value applies to all of its plotted objects.
 - Range cuts are combined with logical AND and applied simultaneously before plotting.
-- Histogram weights support the common HEP case where one event-level {item_name} such as `genWeight` should weight every plotted object from that event. Object-level weight {item_name}s are also supported when they already match the plotted values.
+- Histogram weights support the common HEP case where one event-level {item_name} such as `genWeight` should weight every plotted object from that event. Object-level weight {item_plural} are also supported when they already match the plotted values.
 
 **Detector geometry overlay**
 - Turn on **Enable 3D detector overlay** in the sidebar and provide a `.gdml` file by path or upload.
@@ -323,7 +326,7 @@ def render_help_tab(context: DataContext) -> None:
 - Downloads use the currently displayed generated plot, not merely the current control settings.
 
 **Performance tips**
-- Large entry ranges, many cached {item_name}s, high scatter point limits, and detailed GDML meshes can consume a lot of memory.
+- Large entry ranges, many cached {item_plural}, high scatter point limits, and detailed GDML meshes can consume a lot of memory.
 - Use smaller read ranges while configuring plots.
 - For scatter plots, tune **Maximum scatter points** in the collapsed **Style** section. A caption below the plot states when only a sample of the points is drawn.
 - For geometry, reduce the parse/draw vertex limits or disable container/world volumes unless you need them.
