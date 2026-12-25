@@ -69,7 +69,7 @@ Uploads are stored as content-addressed temporary files on the server, in a fold
 that only the user running the app can access. The folder is created in the system's
 temporary directory; to use another place, set the environment variable `TMPDIR` to an
 existing folder before starting the app. If the upload field marks a file in red with
-"status code 500", this temporary directory is usually full or not writable. The same
+"status code 500" or "Network Error", this temporary directory is usually full or not writable. The same
 upload is reused across widget reruns, so changing controls does not invalidate
 its plots or rankings. Different contents receive a different path, even when
 their original filenames match. Uploaded copies currently have no automatic

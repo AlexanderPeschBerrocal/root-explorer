@@ -131,7 +131,8 @@ def test_published_uploads_follow_a_restrictive_umask(upload_dir):
 
 
 def test_upload_folder_is_private(upload_dir):
-    upload_dir.mkdir(mode=0o755)
+    upload_dir.mkdir()
+    upload_dir.chmod(0o755)  # Independent of the umask.
     path = Path(store_uploaded_file(Upload("data.root", b"data")))
     assert path.parent == upload_dir
     assert upload_dir.stat().st_mode & 0o777 == 0o700
@@ -176,9 +177,11 @@ def test_app_reports_an_upload_that_cannot_be_stored(upload_dir, root_path, monk
     ).run()
     at.radio[0].set_value("Upload").run()
     assert not at.exception
-    assert [error.value for error in at.error] == [
-        f"The upload could not be stored in `{upload_dir}`: File exists."
-    ]
+    (error,) = at.error
+    assert f"because `{upload_dir}` belongs to another user, is a link or is not a folder" in (
+        error.value
+    )
+    assert "`TMPDIR`" in error.value
 
 
 def test_a_missing_temporary_directory_is_explained(monkeypatch):
@@ -201,9 +204,21 @@ def test_app_stays_usable_if_a_gdml_upload_cannot_be_stored(upload_dir, root_pat
     at.checkbox(key="geometry_enabled").check().run()
     at.radio(key="geometry_source_mode").set_value("Upload").run()
     assert not at.exception
-    assert [error.value for error in at.error] == [
-        f"The upload could not be stored in `{upload_dir}`: File exists."
-    ]
+    (error,) = at.error
+    assert f"because `{upload_dir}` belongs to another user, is a link or is not a folder" in (
+        error.value
+    )
+    assert "`TMPDIR`" in error.value
     at.button(key="plot_make").click().run()
     assert not at.exception
     assert "plot_result" in at.session_state
+
+
+def test_a_locked_folder_is_repaired_for_an_open_upload(upload_dir):
+    if os.geteuid() == 0:
+        pytest.skip("root can read every directory")
+    upload = Upload("data.root", b"data", file_id="upload-1")
+    path = store_uploaded_file(upload)
+    upload_dir.chmod(0)
+    assert store_uploaded_file(upload) == path
+    assert Path(path).read_bytes() == b"data"

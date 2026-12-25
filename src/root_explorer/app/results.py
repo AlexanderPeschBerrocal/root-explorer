@@ -515,14 +515,14 @@ def _upload_directory() -> Path:
         if user:
             status = directory.lstat()
             if not stat.S_ISDIR(status.st_mode) or status.st_uid != os.getuid():
-                raise UploadStorageError(
-                    f"Uploads cannot be stored, because the folder `{directory}` belongs to "
-                    f"another user or is a link. To use another place, {_CHOOSE_TMPDIR}"
-                )
+                raise FileExistsError
             if stat.S_IMODE(status.st_mode) != 0o700:
                 directory.chmod(0o700)
-    except UploadStorageError:
-        raise
+    except FileExistsError as exc:
+        raise UploadStorageError(
+            f"Uploads cannot be stored, because `{directory}` belongs to another user, is a "
+            f"link or is not a folder. To use another place, {_CHOOSE_TMPDIR}"
+        ) from exc
     except OSError as exc:
         raise _upload_failure(directory, exc) from exc
     return directory
@@ -545,8 +545,10 @@ def store_uploaded_file(uploaded: UploadedFile) -> str:
     file_id = getattr(uploaded, "file_id", None)
     stored_paths: dict[str, str] = st.session_state.setdefault(UPLOAD_PATHS_KEY, {})
     cached_path = stored_paths.get(file_id) if file_id is not None else None
-    if cached_path is not None and Path(cached_path).is_file():
-        return cached_path
+    # A folder that lost its permissions is repaired or reported below.
+    with contextlib.suppress(OSError):
+        if cached_path is not None and Path(cached_path).is_file():
+            return cached_path
     suffix = "." + "".join(c for c in Path(uploaded.name).suffix[1:] if c.isalnum())
     if suffix == "." or len(suffix.encode()) > _UPLOAD_SUFFIX_BYTES:
         suffix = ".root"
