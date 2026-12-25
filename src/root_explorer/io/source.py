@@ -67,6 +67,24 @@ def _natural_key(path: str) -> tuple[list[tuple[int, str]], str]:
     return [(int(part), "") if part.isdecimal() else (-1, part) for part in parts], path
 
 
+def absolute_path(path: str) -> str:
+    """Return an absolute path to the same file, without ``..`` if possible.
+
+    ``link/../x`` is the directory above the link's target. Shortening it as text to
+    ``x``, as ``os.path.abspath`` does, could name another file.
+    """
+
+    shortened = os.path.abspath(path)
+    if os.pardir not in Path(path).parts or not os.path.lexists(path):
+        return shortened
+    try:
+        if os.path.samefile(path, shortened):
+            return shortened
+    except OSError:
+        pass
+    return os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+
+
 def code_span(text: str) -> str:
     """Format a path or pattern so that Markdown shows it unchanged.
 
@@ -131,7 +149,7 @@ def resolve_local_source(text: str) -> ResolvedSource:
         found = search.expand(text, only_directories=only_directories)
     # A dangling link is kept, so that it is reported instead of silently dropped.
     matches = {
-        os.path.abspath(match)
+        absolute_path(match)
         for match in found
         if match.casefold().endswith(".root") and not os.path.isdir(match)
     }

@@ -20,7 +20,7 @@ from ..analysis.fitting import FitResult, fit_model_formula
 from ..analysis.histograms import HistogramNormalisationResult
 from ..analysis.statistics import QuantileResult, ThresholdResult
 from ..io.root import FieldReadError, ObjectReadError
-from ..io.source import SourcePath, is_remote_source
+from ..io.source import SourcePath, absolute_path, is_remote_source
 from ..models import FieldInfo
 from ..plotting.plots import (
     DEFAULT_EXPORT_DPI,
@@ -472,7 +472,7 @@ def local_absolute_path(path: SourcePath) -> SourcePath:
 
     if not isinstance(path, str):
         return tuple(local_absolute_path(file) for file in path)
-    return path if is_remote_source(path) else os.path.abspath(path)
+    return path if is_remote_source(path) else absolute_path(path)
 
 
 UPLOAD_PATHS_KEY = "uploaded_file_paths"

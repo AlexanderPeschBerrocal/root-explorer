@@ -19,10 +19,12 @@ from conftest import _generate_event_fields, _generate_object_only_root
 from streamlit.testing.v1 import AppTest
 
 from root_explorer.analysis.ranking import compute_event_metric
+from root_explorer.app.results import local_absolute_path
 from root_explorer.io import root as root_io
 from root_explorer.io.source import (
     SourceUnavailableError,
     _without_duplicates,
+    absolute_path,
     code_span,
     file_labels,
     resolve_local_source,
@@ -482,9 +484,14 @@ def test_files_without_entries_do_not_exclude_branches(tmp_path) -> None:
     assert (schema.excluded, schema.empty_files) == ({}, ("a.root",))
     assert root_io.read_field(paths, "Events", "x", 0, None).to_list() == [1.0, 1.0]
     assert len(root_io.read_field(paths, "Events", "x", 0, 0)) == 0
-    assert "Without entries, so their branches are not compared: `a.root`" in _texts(
-        _app(tmp_path).caption
-    )
+    at = _app(tmp_path)
+    captions = _texts(at.caption)
+    assert "Without entries, so their branches are not compared: `a.root`" in captions
+    assert "The read range covers 1 of 2 files." in captions
+    # Internal details of the comparison are not shown in the table of branches.
+    columns = {column for table in at.dataframe for column in table.value.columns}
+    assert "typename" in columns
+    assert "value_type" not in columns
 
 
 def test_read_errors_name_the_file_and_its_position(tree_directory, monkeypatch) -> None:
@@ -505,6 +512,36 @@ def test_read_errors_name_the_file_and_its_position(tree_directory, monkeypatch)
     assert str(error.value.__cause__) == "disk error"
     with pytest.raises(root_io.FieldReadError, match=expected):
         root_io.read_event_field(paths, "Events", "event", 14)
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_a_file_with_too_few_entries_does_not_shift_the_others(
+    tree_directory, monkeypatch, index
+) -> None:
+    paths = _resolve(str(tree_directory))
+    # The file is replaced after the entries were counted. A branch that is shorter than
+    # its tree, which ROOT can write but Uproot cannot, gives the same picture.
+    monkeypatch.setattr(root_io, "file_entry_counts", lambda *args: (12, 7, 20))
+    _write(Path(paths[index]), _fields(5, 0))
+    message = rf"File `part_{index}\.root`.*only 5 of {(12, 7, 20)[index]} entries were found"
+    with pytest.raises(root_io.FieldReadError, match=message):
+        root_io.read_field_uncached(paths, "Events", "event", 0, None)
+
+
+def test_parent_directories_of_links_are_not_shortened_as_text(tmp_path, monkeypatch) -> None:
+    for path, value in (("elsewhere/x/a.root", 111.0), ("x/a.root", 222.0)):
+        (tmp_path / path).parent.mkdir(parents=True)
+        _write(tmp_path / path, {"x": np.full(2, value)})
+    (tmp_path / "elsewhere" / "deep").mkdir()
+    (tmp_path / "link").symlink_to("elsewhere/deep")
+    wanted = str(tmp_path / "elsewhere" / "x" / "a.root")
+    for name in ("a.root", "*.root"):
+        text = f"{tmp_path}/link/../x/{name}"
+        assert local_absolute_path(resolve_local_source(text).path) in (wanted, (wanted,))
+    # Without such a link, the path is only shortened.
+    monkeypatch.chdir(tmp_path / "x")
+    assert absolute_path("../x/a.root") == str(tmp_path / "x" / "a.root")
+    assert absolute_path("../missing.root") == str(tmp_path / "missing.root")
 
 
 def test_containers_name_the_files_that_lack_them(tmp_path) -> None:

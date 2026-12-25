@@ -878,7 +878,22 @@ def _read_field_of_files(
         stop = count if entry_stop is None else min(entry_stop - offset, count)
         if start < stop:
             with _dataset_position(paths, path, offset):
-                parts.append(read_field_uncached(path, container_name, field_name, start, stop))
+                part = read_field_uncached(path, container_name, field_name, start, stop)
+                if len(part) != stop - start:
+                    # Otherwise the entries of all later files would silently move up.
+                    shortage = ValueError(
+                        f"only {len(part):,} of {stop - start:,} entries were found. The branch "
+                        "is shorter than its tree, or the file changed during the read."
+                    )
+                    raise _field_read_error(
+                        path,
+                        container_name,
+                        None,
+                        field_name,
+                        _entry_range(start, stop),
+                        shortage,
+                    ) from shortage
+                parts.append(part)
         offset += count
         if entry_stop is not None and offset > 0 and offset >= entry_stop:
             break
