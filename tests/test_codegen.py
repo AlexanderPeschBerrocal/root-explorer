@@ -189,6 +189,31 @@ def test_exported_basic_histogram_matches_canonical_pipeline(root_path) -> None:
         plt.close(generated_figure)
 
 
+def test_exports_reject_a_single_axis_limit_beyond_the_data(root_path) -> None:
+    objects = os.path.join(os.path.dirname(__file__), "data", "test_objects.root")
+    style = {"fig_width": 8.0, "fig_height": 6.0, "bins_x": 20, "x_min_text": "1e6"}
+    request = _request(
+        root_path,
+        plot_type="1D histogram",
+        x_spec=VariableSpec(mode="branch", branch="Muon_pt"),
+        style=style,
+        labels={},
+        quantile_percentile=50.0,
+    )
+    sources = [
+        generate_static_plot_code(request),
+        generate_histogram_plot_code(HistogramPlotSpec(objects, "histogram_1d;1", style, {})),
+        generate_graph_plot_code(GraphPlotSpec(objects, "plain_graph;1", style, {})),
+    ]
+    for source in sources:
+        with (
+            _executed_generated_module(source) as module,
+            pytest.raises(ValueError, match=r"x-axis minimum .*automatic range: "),
+        ):
+            module.main()
+    plt.close("all")
+
+
 def test_exported_weighted_cut_histogram_matches_canonical_pipeline(root_path) -> None:
     request = _request(
         root_path,

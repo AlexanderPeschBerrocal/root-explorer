@@ -84,7 +84,10 @@ The stored-object viewers offer the following controls:
   error bars** to draw such a graph. Points with zero or negative values cannot be
   drawn on that axis.
 
-**Make plot** (shortcut **P**) applies the changed settings.
+**Make plot** (shortcut **P**) applies the changed settings. Axis limits, colour
+limits, logarithmic scales, labels and fit settings belong to the opened object, so
+another object starts with the defaults. Settings such as the figure size, grid and
+colour map are kept.
 
 ## What is loaded?
 

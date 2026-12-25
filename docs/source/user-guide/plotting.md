@@ -75,7 +75,9 @@ observation represented in the summary and correlation calculations.
 
 ## Axis limits, colours and logarithmic scales
 
-Axis limits change the displayed window; they do not act as cuts. For scatter
+Axis limits change the displayed window; they do not act as cuts. If only one
+limit of an axis is entered, the other one stays automatic; a limit beyond the
+automatic range is refused with a message that states this range. For scatter
 colouring, an event-level value, including a per-event reduction such as
 `N(Muon_pt)` or `sum(Jet_pt)`, is repeated for the objects of its event, while an
 object-level colour field must match the plotted collection. Non-finite colours

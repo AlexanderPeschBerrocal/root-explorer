@@ -193,8 +193,10 @@ def apply_axis_limits(ax: Any, style: dict[str, Any]) -> None:
     _validate_log_axis_limits(y_min, y_max, "y", bool(style.get("log_y", False)))
 
     if x_min is not None or x_max is not None:
+        _validate_one_sided_axis_limit(x_min, x_max, ax.get_xlim(), "x")
         ax.set_xlim(left=x_min, right=x_max)
     if y_min is not None or y_max is not None:
+        _validate_one_sided_axis_limit(y_min, y_max, ax.get_ylim(), "y")
         ax.set_ylim(bottom=y_min, top=y_max)
 
 
@@ -212,6 +214,23 @@ def _validate_axis_limit_pair(minimum: float | None, maximum: float | None, axis
     if minimum is not None and maximum is not None and minimum >= maximum:
         raise InvalidAxisLimitError(
             f"{axis_name}-axis minimum must be smaller than {axis_name}-axis maximum."
+        )
+
+
+def _validate_one_sided_axis_limit(
+    minimum: float | None,
+    maximum: float | None,
+    automatic: tuple[float, float],
+    axis_name: str,
+) -> None:
+    """Reject a single limit beyond the automatic range, which would reverse the axis."""
+
+    lower = automatic[0] if minimum is None else minimum
+    upper = automatic[1] if maximum is None else maximum
+    if lower >= upper:
+        raise InvalidAxisLimitError(
+            f"{axis_name}-axis minimum must be smaller than {axis_name}-axis maximum "
+            f"(automatic range: {automatic[0]:g} to {automatic[1]:g})."
         )
 
 
