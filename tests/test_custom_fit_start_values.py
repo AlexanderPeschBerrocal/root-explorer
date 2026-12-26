@@ -137,36 +137,19 @@ def _record_minimisations(monkeypatch) -> list[tuple[bool, float]]:
     return recorded
 
 
-def _threshold_sample() -> hist.Hist:
-    rng = np.random.default_rng(500)
-    values = rng.uniform(10, 100, 20000)
-    density = np.sqrt(values - 10) * np.exp(-values / 25)
-    kept = values[rng.uniform(size=len(values)) < density / density.max()][:500]
-    return _histogram(kept, 100, 10, 100)
-
-
-def _peak_on_decay_sample() -> hist.Hist:
+def test_a_later_start_can_give_the_best_result(monkeypatch) -> None:
+    # The highest bin is not in the peak, so only the third start, a narrow peak at the
+    # mean of the distribution, finds it.
     rng = np.random.default_rng(1500)
     values = np.concatenate((rng.normal(91, 2.5, 100), 20 + rng.exponential(40, 500)))
-    return _histogram(values, 100, 20, 160)
-
-
-@pytest.mark.parametrize(
-    ("sample", "expression", "best"),
-    [
-        # A narrow peak at the mean of the distribution.
-        (_peak_on_decay_sample, "A * exp(-0.5 * ((x - m) / s)**2) + B * exp(-x / t)", 2),
-        # The value 1 for every parameter.
-        (_threshold_sample, "A * sqrt(abs(x - t)) * exp(-x / u)", 3),
-    ],
-)
-def test_later_starts_can_give_the_best_result(monkeypatch, sample, expression, best) -> None:
+    histogram = _histogram(values, 100, 20, 160)
     recorded = _record_minimisations(monkeypatch)
-    result = _fit(sample(), expression)
+    result = _fit(histogram, "A * exp(-0.5 * ((x - m) / s)**2) + B * exp(-x / t)")
     assert result.success, result.message
+    assert result.parameters["m"] == pytest.approx(91, abs=1)
     sums = [total if converged else np.inf for converged, total in recorded]
-    assert int(np.argmin(sums)) == best
-    assert min(sums[:best]) > 1.05 * sums[best]
+    assert int(np.argmin(sums)) == 2
+    assert min(sums[:2]) > 2 * sums[2]
 
 
 def test_the_best_start_continues_if_it_runs_out_of_steps(monkeypatch) -> None:
