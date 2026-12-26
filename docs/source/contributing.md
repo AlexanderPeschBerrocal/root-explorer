@@ -8,6 +8,8 @@ floor and the release shipped in the Docker image. The committed
 installations. The `Oldest packages` job of the test workflow runs the suite with
 the lowest version that `pyproject.toml` allows for each direct dependency. If a
 change needs a newer version, raise that minimum, run `uv lock`, and commit both files.
+Indirect dependencies and the test tools have their current versions in this job, so
+a new release of one of them can also make it fail.
 
 ```bash
 uv sync --locked
@@ -33,6 +35,13 @@ uv run --no-sync mypy
 
 uv sync --locked --no-default-groups --group docs
 uv run --no-sync python -m sphinx -n -W --keep-going -b html docs/source docs/_build/html
+
+# Oldest packages; `uv sync --locked` restores the normal environment afterwards.
+uv venv --clear
+uv pip install --resolution lowest-direct -r pyproject.toml
+uv pip install --group test
+uv pip install --no-deps -e .
+MPLBACKEND=Agg uv run --no-sync pytest -q -n auto
 ```
 
 The standard application environment does not install the optional XRootD
