@@ -179,16 +179,38 @@ def test_a_curve_for_one_bin_without_a_known_slope_fails() -> None:
     assert "only describes one bin" in result.message
 
 
-def test_a_note_explains_how_to_get_a_steeper_curve() -> None:
+def test_a_note_explains_how_to_get_the_other_curve() -> None:
     contents = np.array([28.0] + [1.0] * 7)
     config = FitConfig("Exponential", use_variances=True)
     result = fit_histogram_1d(_histogram(contents, 8), config)
     assert result.success and abs(result.parameters["k"]) < 1
-    assert "A steeper curve fits better" in result.message
+    assert "Another curve fits better" in result.message
     steep = replace(config, bounds={"k": (None, -1.0)})
     result = fit_histogram_1d(_histogram(contents, 8), steep)
     assert result.success and result.parameters["k"] == pytest.approx(-3.255, abs=0.01)
-    assert "A steeper curve" not in result.message
+    assert "Another curve" not in result.message
+
+
+@pytest.mark.parametrize("bounds", [(0.1, None), (0.1, 0.5), (0.2, 0.25)])
+def test_bounds_give_the_other_curve_without_variances(bounds) -> None:
+    edges = np.linspace(0, 400, 11)
+    contents = np.round(10_000 * -np.diff(np.exp(-edges / 40)))
+    contents[-1] += 10_000
+    result = fit_histogram_1d(_histogram(contents, 400), FitConfig("Exponential"))
+    assert result.success and result.parameters["k"] < 0
+    assert "Another curve fits better" in result.message
+    config = FitConfig("Exponential", bounds={"k": bounds})
+    result = fit_histogram_1d(_histogram(contents, 400), config)
+    assert result.success, result.message
+    assert result.parameters["k"] >= bounds[0]
+
+
+def test_a_flat_curve_with_one_wide_bin_is_accepted() -> None:
+    histogram = hist.Hist(hist.axis.Variable([0, 1, 2, 3, 4, 5, 20]))
+    histogram.view()[:] = [101, 97, 104, 99, 102, 1492]
+    result = fit_histogram_1d(histogram, FitConfig("Exponential"))
+    assert result.success, result.message
+    assert result.parameters["k"] == pytest.approx(-0.00103, abs=0.0001)
 
 
 def test_a_poor_fit_suggests_bounds_of_the_slope() -> None:

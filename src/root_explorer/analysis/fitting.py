@@ -344,7 +344,7 @@ class _ExponentialScan:
     # False if steeper and steeper curves, which only fill one bin, are equally good.
     determined: bool
     # Whether a curve that mainly describes one bin fits clearly better.
-    steeper_is_better: bool
+    other_is_better: bool
 
 
 def _scan_exponential(
@@ -439,7 +439,7 @@ def _scan_exponential(
     squares, share = residuals(k)
     peak = int(np.argmax(share))
     others = np.arange(len(values)) != peak
-    steeper_is_better = False
+    other_is_better = False
     if share[peak] > 0.9:
         # The curve only describes one bin, for example overflow values in the last bin
         # or a default value. Prefer a wider curve if the data do not distinguish the two
@@ -456,7 +456,7 @@ def _scan_exponential(
             if np.max(other_share) <= 0.9 and (
                 other_cost <= similar or (others_matter and describes_others)
             ):
-                steeper_is_better = other_cost > similar
+                other_is_better = other_cost > similar
                 k, cost = other_k, other_cost
                 break
     _, share = residuals(k)
@@ -475,7 +475,7 @@ def _scan_exponential(
         determined=abs(k) < 0.5 * steepest
         or not slope_limits[0] <= limit <= slope_limits[1]
         or cost_of(limit) > cost * (1 + 1e-9) + 1e-24,
-        steeper_is_better=steeper_is_better,
+        other_is_better=other_is_better,
     )
 
 
@@ -1068,11 +1068,20 @@ def fit_histogram_1d(
 
     if scan is not None:
         slope_error = uncertainties["k"]
-        if scan.single_bin and slope_error is not None and slope_error > abs(parameters["k"]):
+        # A flat curve can also have most of its weight in one bin, if that bin is wide.
+        steep = abs(parameters["k"]) * float(np.min(fit_right - fit_left)) > 1
+        bounded = "k" in (config.bounds or {})
+        if (
+            scan.single_bin
+            and steep
+            and not bounded
+            and slope_error is not None
+            and slope_error > abs(parameters["k"])
+        ):
             return failed(one_bin_message, bins_used=len(indices), bins_excluded=excluded)
-        if scan.steeper_is_better:
+        if scan.other_is_better:
             notes.append(
-                "A steeper curve fits better, but mainly describes one bin. To get it, set "
+                "Another curve fits better, but mainly describes one bin. To get it, set "
                 "bounds of k."
             )
     if count_errors:
