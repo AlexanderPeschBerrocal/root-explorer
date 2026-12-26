@@ -12,6 +12,7 @@ from ..analysis.arrays import reduction_can_lack_value
 from ..analysis.precision import is_inexact_integer_bound
 from ..config import DEFAULT_MAX_POINTS
 from ..io.root import choose_default, split_collection
+from ..io.source import code_span
 from ..models import FieldInfo, VariableSpec
 from ..plotting.plots import (
     DEFAULT_EXPORT_DPI,
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
     from ..analysis.fitting import FitConfig
 
 DEFAULT_STATIC_DISPLAY_DPI = 200
+MAX_CUTS = 20
+_SIDES = ("min", "max")
 STATIC_EXPORT_DPI_OPTIONS = (150, DEFAULT_EXPORT_DPI, MAX_EXPORT_DPI)
 
 
@@ -541,8 +544,22 @@ def histogram_weight_selector(
 ) -> str | None:
     if not supports_histogram_weights(plot_type):
         return None
-    use_weights = st.checkbox("Use weights", value=False, key=f"{prefix}_use_weights")
+    weights_key, branch_key = f"{prefix}_use_weights", f"{prefix}_weight_branch"
+    notice_key = f"{prefix}_notice_weights"
+    if st.session_state.get(weights_key):
+        st.session_state.pop(notice_key, None)
+        branch = st.session_state.get(branch_key)
+        if branch is not None and branch not in fields:
+            # Otherwise another branch would silently be used as weight.
+            st.session_state[weights_key] = False
+            st.session_state[notice_key] = (
+                f"**Use weights** was switched off, because the selected data have no "
+                f"{item_name} {code_span(branch)}."
+            )
+    use_weights = st.checkbox("Use weights", value=False, key=weights_key)
     if not use_weights:
+        if notice_key in st.session_state:
+            st.warning(st.session_state[notice_key])
         return None
     option_labels = field_option_labels(field_info) if show_field_details else {}
     return st.selectbox(
@@ -550,7 +567,7 @@ def histogram_weight_selector(
         fields,
         index=choose_default(fields, ["weight", "genWeight", "eventWeight"]),
         format_func=lambda field_name: option_labels.get(field_name, field_name),
-        key=f"{prefix}_weight_branch",
+        key=branch_key,
     )
 
 
@@ -715,6 +732,61 @@ def distribution_calculator_controls(
     return None, float(percentile)
 
 
+def _missing_cut_branches(cut_key: str, fields: Sequence[str]) -> list[str]:
+    """Return the branches selected for a cut that the current data do not have.
+
+    Streamlit keeps a selection until its widget is drawn again, and then replaces
+    it by the default if it is no longer an option.
+    """
+
+    other_settings = {f"{cut_key}_{name}" for name in ("mode", "longitudinal_kind", "min", "max")}
+    selected = [
+        value
+        for key, value in st.session_state.items()
+        if str(key).startswith(f"{cut_key}_")
+        and key not in other_settings
+        and isinstance(value, str)
+    ]
+    return sorted(set(selected) - set(fields))
+
+
+def _remove_cuts_on_missing_branches(
+    prefix: str, n_cuts: int, fields: Sequence[str], item_name: str
+) -> set[int]:
+    """Clear the limits of cuts whose branch is missing, and return the inactive cuts.
+
+    The limits must not apply to another branch. Without limits, a cut would still
+    drop the missing values of that branch, so it stays inactive until the user
+    enters new limits.
+    """
+
+    inactive = set()
+    for i in range(MAX_CUTS):
+        cut_key, notice_key = f"{prefix}_cut_{i}", f"{prefix}_notice_cut_{i}"
+        limits = [str(st.session_state.get(f"{cut_key}_{side}", "")).strip() for side in _SIDES]
+        missing = _missing_cut_branches(cut_key, fields) if i < n_cuts and any(limits) else []
+        if missing:
+            old = ", ".join(
+                f"{side}imum {code_span(limit)}"
+                for side, limit in zip(_SIDES, limits, strict=True)
+                if limit
+            )
+            for side in _SIDES:
+                st.session_state[f"{cut_key}_{side}"] = ""
+            st.session_state[notice_key] = (
+                f"Cut {i + 1} ({old}) was removed, because the selected data have no "
+                f"{item_name} {' and '.join(map(code_span, missing))}. "
+                "Enter new limits to use it again."
+            )
+        elif i >= n_cuts or any(limits):
+            # The user removed the cut or entered new limits.
+            st.session_state.pop(notice_key, None)
+        if notice_key in st.session_state:
+            st.warning(st.session_state[notice_key])
+            inactive.add(i)
+    return inactive
+
+
 def range_cut_controls(
     prefix: str,
     fields: list[str],
@@ -728,12 +800,13 @@ def range_cut_controls(
     n_cuts = st.number_input(
         "Number of cuts",
         min_value=0,
-        max_value=20,
+        max_value=MAX_CUTS,
         value=0,
         step=1,
         key=f"{prefix}_n_cuts",
         help="Leave the minimum empty for no lower bound, and leave the maximum empty for no upper bound.",
     )
+    inactive = _remove_cuts_on_missing_branches(prefix, int(n_cuts), fields, item_name)
     cut_specs: list[VariableSpec] = []
     cut_bounds: list[tuple[float | None, float | None]] = []
     for i in range(int(n_cuts)):
@@ -749,7 +822,6 @@ def range_cut_controls(
                 display_prefix=f"cut_{i + 1}",
             )
             empty_collection_caption(cut_spec, field_info, role="cut")
-            cut_specs.append(cut_spec)
             lo = st.text_input(
                 f"Cut {i + 1} minimum",
                 value="",
@@ -778,7 +850,9 @@ def range_cut_controls(
                         f"{value:.17g}, the nearest floating-point value. See Numeric "
                         "precision in the user guide."
                     )
-            cut_bounds.append((lo_value, hi_value))
+            if i not in inactive:
+                cut_specs.append(cut_spec)
+                cut_bounds.append((lo_value, hi_value))
     return cut_specs, cut_bounds
 
 
