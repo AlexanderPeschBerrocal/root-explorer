@@ -1334,3 +1334,28 @@ def test_object_labels_only_change_together_with_the_selector(tmp_path) -> None:
             box = next(item for item in at.selectbox if item.label == "Object to inspect")
             assert seen.setdefault(box.key, box.options) == box.options
             assert box.options[-1] == "mixed (TH1D)"
+
+
+def test_replaced_file_and_unusual_names_keep_the_selector_unique(tmp_path) -> None:
+    def selector(at):
+        return next(box for box in at.selectbox if box.label == "Object to inspect")
+
+    values, edges = np.zeros(3), np.arange(4.0)
+    path = tmp_path / "names.root"
+    with uproot.recreate(path) as file:
+        file["h"] = (values, edges)
+        file["h"] = (values, edges)
+        file["h;1"] = (values, edges)
+    at = _load_root_file(make_app_test(), path)
+    at.toggle(key="root_object_show_all_cycles").set_value(True).run()
+    options = [option.split(" (")[0] for option in selector(at).options]
+    assert sorted(options) == ["h;1", "h;1;1", "h;2"]
+
+    # Other classes give other labels, so the selector must be a new one.
+    key = selector(at).key
+    with uproot.recreate(path) as file:
+        for name in ("h", "h", "h;1"):
+            file[name] = (np.zeros((3, 3)), edges, edges)
+    at.run()
+    assert all("(TH2D)" in option for option in selector(at).options)
+    assert selector(at).key != key

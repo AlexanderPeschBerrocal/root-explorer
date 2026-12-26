@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import Counter
+from collections.abc import Sequence
 
 import pandas as pd
 import streamlit as st
@@ -84,6 +85,19 @@ def _root_object_display_name(info: RootObjectInfo) -> str:
     return f"{prefix}{info.name}"
 
 
+def _objects_named_with_cycle(objects: Sequence[RootObjectInfo]) -> set[str]:
+    """Return the qualified paths of objects whose path alone would be ambiguous.
+
+    These are listed with several cycles, or their own name ends like a cycle: the
+    object ``h;1`` (qualified path ``h;1;1``) looks like cycle 1 of ``h``.
+    """
+    cycles = Counter(info.path for info in objects)
+    qualified = {info.qualified_path for info in objects}
+    return {
+        info.qualified_path for info in objects if cycles[info.path] > 1 or info.path in qualified
+    }
+
+
 def render_root_objects_browser(
     catalogue: tuple[RootObjectInfo, ...],
     *,
@@ -148,13 +162,13 @@ def render_root_objects_browser(
                     )
                 ).casefold()
             )
-        # The compact table has no column for the cycle, so name it if there are several.
-        cycles = Counter(info.path for info in objects)
+        # The compact table has no column for the cycle, so name it where it is needed.
+        with_cycle = _objects_named_with_cycle(objects)
         dataframe = pd.DataFrame(
             [
                 {
                     "object": _root_object_display_name(info)
-                    + (f";{info.cycle}" if compact and cycles[info.path] > 1 else ""),
+                    + (f";{info.cycle}" if compact and info.qualified_path in with_cycle else ""),
                     "ROOT class": info.classname,
                     "kind": info.kind,
                     "cycle": info.cycle,
@@ -198,20 +212,21 @@ def render_root_objects_browser(
             selected_info = None
         elif selected_info is None and candidates:
             candidate_paths = [info.qualified_path for info in candidates]
-            # The labels may only depend on the candidates, as the key does. A browser
-            # sends the label, so another label for the same key would lose the selection.
-            offered = Counter(info.path for info in candidates)
+            with_cycle = _objects_named_with_cycle(candidates)
             labels = {
                 info.qualified_path: (
-                    f"{info.qualified_path if offered[info.path] > 1 else info.path} "
+                    f"{info.qualified_path if info.qualified_path in with_cycle else info.path} "
                     f"({info.classname})"
                 )
                 for info in candidates
             }
+            # A browser sends the label, so other labels for the same key would lose the
+            # selection, for example if the file is replaced by one with other classes.
+            #
             # Opening an object switches to the compact layout. The selector must not
             # depend on the layout, and it starts at an opened object, so it keeps
             # naming the object on display.
-            target_identity = (file_name, tuple(candidate_paths))
+            target_identity = (file_name, tuple(labels.items()))
             target_key = hashlib.sha256(repr(target_identity).encode("utf-8")).hexdigest()[:16]
             opened_path = opened[1] if opened is not None else None
             fallback_path = st.selectbox(
