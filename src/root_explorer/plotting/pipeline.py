@@ -28,6 +28,7 @@ from ..analysis.histograms import (
     resolve_histogram_range,
     summarise_histogram_flow,
 )
+from ..analysis.precision import integer_precision_warnings
 from ..analysis.statistics import (
     QuantileResult,
     ThresholdResult,
@@ -73,6 +74,25 @@ class StaticPlotSpec:
     threshold: float | None = None
     quantile_percentile: float | None = None
     fit_config: FitConfig | None = None
+
+
+def static_precision_warnings(spec: StaticPlotSpec) -> list[str]:
+    """Warn about plotted, coloured, weighting or cut branches beyond 2**53 (#166)."""
+
+    active_cuts = [
+        cut
+        for cut, (low, high) in zip(spec.cut_specs, spec.cut_bounds, strict=True)
+        if low is not None or high is not None
+    ]
+    return integer_precision_warnings(
+        [spec.x_spec, spec.y_spec, spec.color_spec, *active_cuts],
+        [spec.weight_branch],
+        spec.root_path,
+        spec.tree_name,
+        spec.entry_start,
+        spec.entry_stop,
+        spec.event_index,
+    )
 
 
 @dataclass(frozen=True)

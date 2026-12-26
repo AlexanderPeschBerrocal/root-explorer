@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import awkward as ak
@@ -17,7 +20,10 @@ from root_explorer.analysis.precision import (
     largest_inexact_integer,
     variable_value_branches,
 )
+from root_explorer.app.plotting import PlotRequest
+from root_explorer.app.state import DataContext, GeometryState
 from root_explorer.models import VariableSpec
+from root_explorer.plotting.codegen import generate_static_plot_code
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 LIMIT = FLOAT64_EXACT_INTEGER_LIMIT
@@ -262,3 +268,48 @@ def test_histogram_ranges_too_narrow_for_float64_raise_a_range_error() -> None:
         build_histogram_2d(np.array([1.0, 2.0, 3.0]), timestamps, 10, 10)
     # Few enough bins for the float64 spacing still work.
     assert build_histogram_1d(timestamps, 1).values().sum() == 3
+
+
+def _export(path: Path, cut_minimum: float | None, **changes) -> str:
+    """Export a plot of `x` with a cut on the large branch `a`."""
+    values = {
+        "context": DataContext(str(path), "Events", 3, 0, 3, [], []),
+        "plot_type": "1D histogram",
+        "x_spec": VariableSpec(mode="branch", branch="x"),
+        "y_spec": None,
+        "z_spec": None,
+        "color_spec": None,
+        "weight_branch": None,
+        "cut_specs": [VariableSpec(mode="branch", branch="a")],
+        "cut_bounds": [(cut_minimum, None)],
+        "style": {"bins_x": 5, "fig_width": 6.0, "fig_height": 4.0, "log_x": False, "log_y": False},
+        "labels": {},
+        "geometry": GeometryState(scene=None, options={}),
+        "event_index": None,
+        "preview": False,
+        "file_name": "plot",
+    }
+    return generate_static_plot_code(PlotRequest(**{**values, **changes}))
+
+
+def test_exported_script_prints_the_precision_warning_of_the_app(precision_file, tmp_path) -> None:
+    script = tmp_path / "plot.py"
+    script.write_text(_export(precision_file, 0.0), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env={**os.environ, "MPLBACKEND": "Agg", "PYTHONIOENCODING": "utf-8"},
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    (warning,) = _warnings(precision_file, VariableSpec(mode="branch", branch="a"))
+    assert f"ROOT Explorer warning: {warning}\n" in result.stdout
+
+
+def test_exports_without_large_integers_do_not_repeat_the_check(precision_file) -> None:
+    # A cut without bounds does not use its branch.
+    assert "integer_precision_warnings" not in _export(precision_file, None)
+    # A coloured or weighting branch counts like a plotted one.
+    assert "integer_precision_warnings" in _export(precision_file, None, weight_branch="packed")

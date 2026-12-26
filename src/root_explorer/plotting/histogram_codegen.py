@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ..analysis.fitting import FitConfig
 from ..io.histograms import read_histogram
-from .codegen import fit_summary_lines, print_result_section
+from .codegen import allow_any_output_encoding, fit_summary_lines, print_result_section
 from .histograms import HistogramPlotSpec, fit_persisted_histogram, render_histogram_data
 from .sourcegen import bundle_python_source, literal_dataclass_types, python_source_literal
 
@@ -20,6 +20,7 @@ def generate_histogram_plot_code(spec: HistogramPlotSpec) -> str:
                 FitConfig,
                 fit_persisted_histogram,
                 draw_fit_overlay,
+                allow_any_output_encoding,
                 print_result_section,
                 fit_summary_lines,
             ]
@@ -32,9 +33,12 @@ def generate_histogram_plot_code(spec: HistogramPlotSpec) -> str:
         "def main() -> None:\n"
         "    data = read_histogram(PLOT.root_path, PLOT.object_path)\n"
         + (
+            "    allow_any_output_encoding()\n"
             "    result = fit_persisted_histogram(data, PLOT.fit_config)\n"
             "    figure = render_histogram_data(data, PLOT.style, PLOT.labels)\n"
-            "    if result.success: draw_fit_overlay(figure.axes[0], data.histogram, result)\n"
+            "    if result.success:\n"
+            "        draw_fit_overlay(figure.axes[0], data.histogram, result)\n"
+            "        figure.tight_layout()\n"
             "    print_result_section('Histogram fit', fit_summary_lines(result))\n"
             if spec.fit_config is not None
             else "    render_histogram_data(data, PLOT.style, PLOT.labels)\n"

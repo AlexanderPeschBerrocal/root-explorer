@@ -1087,20 +1087,31 @@ def _full_histogram_request(root_path, **changes: Any) -> PlotRequest:
     return _request(root_path, **options)
 
 
-def _run_export_script(source: str, tmp_path) -> str:
+def _run_export_script(source: str, tmp_path, *, encoding: str = "utf-8") -> str:
     script = tmp_path / "exported_plot.py"
     script.write_text(source, encoding="utf-8")
     result = subprocess.run(
-        [sys.executable, "-I", str(script)],
+        # Not -I, which ignores PYTHONIOENCODING.
+        [sys.executable, "-P", "-s", str(script)],
         capture_output=True,
-        text=True,
+        encoding=encoding,
         timeout=120,
         check=False,
         cwd=tmp_path,
-        env={**os.environ, "MPLBACKEND": "Agg"},
+        env={**os.environ, "MPLBACKEND": "Agg", "PYTHONIOENCODING": encoding},
     )
     assert result.returncode == 0, result.stderr
     return result.stdout
+
+
+@pytest.mark.parametrize("encoding", ["ascii", "cp1252", "utf-8"])
+def test_exported_fit_prints_in_any_output_encoding(root_path, tmp_path, encoding) -> None:
+    config = FitConfig("Custom expression", expression="A * exp(-x / τ)", use_variances=True)
+    request = _full_histogram_request(root_path, fit_config=config, weight_branch=None)
+    # Without weights, the fit fails with a message that contains "sum(w²)".
+    output = _run_export_script(generate_static_plot_code(request), tmp_path, encoding=encoding)
+    expected = "Fit failed: Explicit stored sum(w²) variances"
+    assert expected.encode(encoding, "backslashreplace").decode(encoding) in output
 
 
 def test_exported_script_prints_the_results_the_application_shows(root_path, tmp_path) -> None:
