@@ -118,6 +118,11 @@ The stored-object viewers offer the following controls:
   error bars** to draw such a graph. Points with zero or negative values cannot be
   drawn on that axis.
 
+A histogram or profile can be saved before ROOT has filled its buffered entries into
+bins, for example if its axis range is chosen automatically. Its bins are empty in the
+file, so ROOT Explorer refuses it with a message; call `BufferEmpty()` on the object in
+ROOT and write it again.
+
 **Make plot** (shortcut **P**) applies the changed settings. Axis limits, colour
 limits, logarithmic scales, labels and fit settings belong to the opened object, so
 another object starts with the defaults. Settings such as the figure size, grid and

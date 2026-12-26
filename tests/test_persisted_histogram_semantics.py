@@ -14,7 +14,7 @@ import pytest
 import uproot
 from matplotlib.colors import to_rgba
 from streamlit.testing.v1 import AppTest
-from uproot.writing.identify import to_TAxis, to_TProfile, to_TProfile2D
+from uproot.writing.identify import to_TAxis, to_TH1x, to_TH2x, to_TProfile, to_TProfile2D
 
 from root_explorer.analysis.fitting import FitConfig
 from root_explorer.io.histograms import UnsupportedHistogramError, read_histogram
@@ -430,3 +430,77 @@ def test_negative_bins_without_sumw2_keep_their_error(tmp_path):
         data, FitConfig("Custom expression", expression="a*x + b", use_variances=True)
     )
     assert (result.bins_used, result.bins_excluded) == (5, 1)
+
+
+def _buffered(first, *, automatic_range=False, classname="TH1D"):
+    """A histogram as ROOT writes it with 100 filled but unbinned entries."""
+    maximum = 0.0 if automatic_range else 4.0
+    axis = {"fTitle": "", "fNbins": 4, "fXmin": 0.0, "fXmax": maximum}
+    arguments = {
+        "fName": "buffered",
+        "fTitle": "",
+        "data": np.zeros(6),
+        "fXaxis": to_TAxis(fName="xaxis", **axis),
+    }
+    moments = ["fEntries", "fTsumw", "fTsumw2", "fTsumwx", "fTsumwx2"]
+    if classname == "TProfile":
+        moments += ["fTsumwy", "fTsumwy2"]
+        arguments |= {name: np.zeros(6) for name in ("fSumw2", "fBinEntries", "fBinSumw2")}
+        build = to_TProfile
+    elif classname == "TH2D":
+        moments += ["fTsumwy", "fTsumwy2", "fTsumwxy"]
+        arguments |= {"data": np.zeros(36), "fYaxis": to_TAxis(fName="yaxis", **axis)}
+        arguments["fSumw2"] = None
+        build = to_TH2x
+    elif classname == "TProfile2D":
+        moments += ["fTsumwy", "fTsumwy2", "fTsumwxy", "fTsumwz", "fTsumwz2"]
+        arguments |= {"data": np.zeros(36), "fYaxis": to_TAxis(fName="yaxis", **axis)}
+        arguments |= {name: np.zeros(36) for name in ("fSumw2", "fBinEntries", "fBinSumw2")}
+        build = to_TProfile2D
+    else:
+        arguments["fSumw2"] = None
+        build = to_TH1x
+    buffer = np.concatenate(([first], np.ones(200))).astype(">f8")  # As in the file.
+    return build(**arguments, **dict.fromkeys(moments, 0.0), fBuffer=buffer, fBufferSize=201)
+
+
+@pytest.mark.parametrize("automatic_range", [False, True])
+@pytest.mark.parametrize("classname", ["TH1D", "TH2D", "TProfile", "TProfile2D"])
+def test_unbinned_buffered_entries_are_refused(tmp_path, classname, automatic_range):
+    path = tmp_path / "buffered.root"
+    with uproot.recreate(path) as root_file:
+        root_file["h"] = _buffered(100.0, automatic_range=automatic_range, classname=classname)
+    message = f"This {classname} was saved before ROOT filled its 100 buffered entries into bins"
+    with pytest.raises(UnsupportedHistogramError, match=message):
+        read_histogram(str(path), "h")
+
+
+@pytest.mark.parametrize("first", [0.0, -100.0])
+def test_a_buffer_without_unbinned_entries_is_accepted(tmp_path, first):
+    # ROOT keeps the buffer with a negative count after filling its entries into bins.
+    path = tmp_path / "buffered.root"
+    with uproot.recreate(path) as root_file:
+        root_file["h"] = _buffered(first)
+    assert read_histogram(str(path), "h").histogram.values().tolist() == [0, 0, 0, 0]
+
+
+def test_the_app_and_the_export_explain_buffered_entries(tmp_path):
+    path = tmp_path / "buffered.root"
+    with uproot.recreate(path) as root_file:
+        root_file["h"] = _buffered(100.0)
+    at = AppTest.from_file(PROJECT_ROOT / "streamlit_app.py", default_timeout=30).run()
+    at.text_input(key="root_path").input(str(path)).run()
+    at.button(key="root_object_open").click().run()
+    assert not at.exception
+    assert any("100 buffered entries" in item.value for item in at.warning)
+    assert "root_histogram_result" not in at.session_state
+
+    spec = HistogramPlotSpec(str(path), "h;1", {"fig_width": 7.0, "fig_height": 5.0}, {})
+    namespace = types.ModuleType("exported_buffer")
+    sys.modules[namespace.__name__] = namespace
+    try:
+        exec(generate_histogram_plot_code(spec), namespace.__dict__)
+        with pytest.raises(ValueError, match="100 buffered entries"):
+            namespace.main()
+    finally:
+        sys.modules.pop(namespace.__name__, None)
