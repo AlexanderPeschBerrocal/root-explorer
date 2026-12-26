@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import awkward as ak
@@ -17,7 +20,10 @@ from root_explorer.analysis.precision import (
     largest_inexact_integer,
     variable_value_branches,
 )
+from root_explorer.app.plotting import PlotRequest
+from root_explorer.app.state import DataContext, GeometryState
 from root_explorer.models import VariableSpec
+from root_explorer.plotting.codegen import generate_static_plot_code
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 LIMIT = FLOAT64_EXACT_INTEGER_LIMIT
@@ -262,3 +268,102 @@ def test_histogram_ranges_too_narrow_for_float64_raise_a_range_error() -> None:
         build_histogram_2d(np.array([1.0, 2.0, 3.0]), timestamps, 10, 10)
     # Few enough bins for the float64 spacing still work.
     assert build_histogram_1d(timestamps, 1).values().sum() == 3
+
+
+PACKED = VariableSpec(mode="branch", branch="packed")
+SMALL = VariableSpec(mode="branch", branch="small")
+
+
+def _export(path: Path, cut_minimum: float | None, **changes) -> str:
+    return generate_static_plot_code(_export_request(path, cut_minimum, **changes))
+
+
+def _export_request(path: Path, cut_minimum: float | None, **changes) -> PlotRequest:
+    """Request a plot of `x` with a cut on the large branch `a`."""
+    values = {
+        "context": DataContext(str(path), "Events", 3, 0, 3, [], []),
+        "plot_type": "1D histogram",
+        "x_spec": VariableSpec(mode="branch", branch="x"),
+        "y_spec": None,
+        "z_spec": None,
+        "color_spec": None,
+        "weight_branch": None,
+        "cut_specs": [VariableSpec(mode="branch", branch="a")],
+        "cut_bounds": [(cut_minimum, None)],
+        "style": {"bins_x": 5, "fig_width": 6.0, "fig_height": 4.0, "log_x": False, "log_y": False},
+        "labels": {},
+        "geometry": GeometryState(scene=None, options={}),
+        "event_index": None,
+        "preview": False,
+        "file_name": "plot",
+    }
+    return PlotRequest(**{**values, **changes})
+
+
+def test_exported_script_prints_the_warnings_of_the_app_in_order(precision_file, tmp_path) -> None:
+    from root_explorer.app.plotting import _integer_precision_warnings
+
+    request = _export_request(precision_file, 0.0, weight_branch="packed")
+    script = tmp_path / "plot.py"
+    script.write_text(generate_static_plot_code(request), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env={**os.environ, "MPLBACKEND": "Agg", "PYTHONIOENCODING": "utf-8"},
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    warnings = _integer_precision_warnings(request)
+    assert [warning.split()[0] for warning in warnings] == ["`a`", "`packed`"]
+    prefix = "ROOT Explorer warning: "
+    printed = [line for line in result.stdout.splitlines() if line.startswith(prefix)]
+    assert printed == [prefix + warning for warning in warnings]
+
+
+def test_exports_without_large_integers_do_not_repeat_the_check(precision_file) -> None:
+    # A cut without bounds does not use its branch.
+    assert "integer_precision_warnings" not in _export(precision_file, None)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"x_spec": PACKED},
+        {"y_spec": PACKED, "plot_type": "2D scatter"},
+        {"y_spec": SMALL, "color_spec": PACKED, "plot_type": "2D scatter"},
+        {"weight_branch": "packed"},
+    ],
+    ids=["x", "y", "colour", "weight"],
+)
+def test_exports_check_every_use_of_a_large_integer_branch(precision_file, changes) -> None:
+    assert "integer_precision_warnings" in _export(precision_file, None, **changes)
+
+
+def test_the_check_of_an_event_plot_only_reads_its_event(precision_file) -> None:
+    # Only the first event of the collection holds large integers.
+    hits = VariableSpec(mode="branch", branch="hit_id")
+    options = {"x_spec": hits, "y_spec": hits, "plot_type": "2D scatter"}
+    assert "integer_precision_warnings" in _export(precision_file, None, **options, event_index=0)
+    assert "integer_precision_warnings" not in _export(
+        precision_file, None, **options, event_index=2
+    )
+
+
+def test_the_check_only_reads_the_selected_entries(precision_file) -> None:
+    hits = VariableSpec(mode="branch", branch="hit_id")
+    for start, stop, expected in ((0, 3, True), (0, 1, True), (1, 3, False)):
+        context = DataContext(str(precision_file), "Events", 3, start, stop, [], [])
+        source = _export(precision_file, None, x_spec=hits, context=context)
+        assert ("integer_precision_warnings" in source) is expected
+
+
+def test_the_warnings_of_a_3d_plot_include_the_z_variable(precision_file) -> None:
+    from root_explorer.app.plotting import _integer_precision_warnings
+
+    request = _export_request(
+        precision_file, None, plot_type="3D scatter interactive", y_spec=SMALL, z_spec=PACKED
+    )
+    (warning,) = _integer_precision_warnings(request)
+    assert warning.startswith("`packed` holds integers")

@@ -155,8 +155,9 @@ For such branches, results can be silently wrong:
 
 The application warns when a plotted, colour, weight or cut branch, or the
 branch of an event ranking, holds integers beyond 2⁵³, and when a typed
-integer cut bound cannot be represented exactly. Exported Python scripts
-compute the same values but do not repeat the warning.
+integer cut bound cannot be represented exactly. An exported Python script prints
+the warnings about branches if they apply to the plot that you export; it does not
+repeat the warning about a typed cut bound.
 
 **Workaround:** store values relative to an offset, for example nanoseconds
 since the start of the run instead of since the epoch, so that they stay below

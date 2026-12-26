@@ -7,6 +7,7 @@ User-provided source is never compiled or executed as Python.
 from __future__ import annotations
 
 import ast
+from collections.abc import Callable
 
 import numpy as np
 
@@ -102,6 +103,84 @@ def discover_fit_parameters(expression: str) -> tuple[str, ...]:
     return _parsed_expression(expression)[1]
 
 
+def _polynomial_degree(node: ast.AST, names: set[str]) -> int:
+    """Return the degree in ``names``: 0, 1 (linear) or 2 for anything else."""
+    if isinstance(node, ast.Expression):
+        return _polynomial_degree(node.body, names)
+    if isinstance(node, ast.Name):
+        return int(node.id in names)
+    if isinstance(node, ast.UnaryOp):
+        return _polynomial_degree(node.operand, names)
+    if isinstance(node, ast.Call):
+        return 2 * min(_polynomial_degree(node.args[0], names), 1)
+    if isinstance(node, ast.BinOp):
+        left = _polynomial_degree(node.left, names)
+        right = _polynomial_degree(node.right, names)
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            return max(left, right)
+        if isinstance(node.op, ast.Mult):
+            return min(left + right, 2)
+        if isinstance(node.op, ast.Div) and right == 0:
+            return left
+        return 2 * min(left + right, 1)
+    return 0
+
+
+def expression_parameter_roles(expression: str) -> dict[str, str]:
+    """Describe how each parameter enters, to choose its initial value from the data.
+
+    ``linear`` parameters scale or shift the model and can be calculated once the
+    others are known. The others are named by their relation to ``x``: ``position``
+    (``x - p``), ``negated position`` (``x + p``), ``width`` (``x / p`` or added to a
+    power of ``x``), ``rate`` (``x * p``) or ``other``. This is a heuristic: in unusual
+    forms, the role can differ from the meaning of the parameter.
+    """
+    tree, names = _parsed_expression(expression)
+    linear: set[str] = set()
+    for name in names:
+        if _polynomial_degree(tree, linear | {name}) <= 1:
+            linear.add(name)
+    roles = dict.fromkeys(names, "other")
+    roles.update(dict.fromkeys(linear, "linear"))
+
+    def is_negated(node: ast.BinOp, name: str) -> bool:
+        """Return whether x and the parameter change the sum in the same direction."""
+
+        def value(x: float, p: float) -> float:
+            parameters = {**dict.fromkeys(names, 1.0), name: p}
+            with np.errstate(all="ignore"):
+                return float(_evaluate_expression_node(node, np.asarray(x), parameters))
+
+        return (value(1, 0) - value(0, 0)) * (value(0, 1) - value(0, 0)) > 0
+
+    def visit(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):  # The innermost relation decides.
+            visit(child)
+        if not isinstance(node, ast.BinOp):
+            return
+        for side, other in ((node.left, node.right), (node.right, node.left)):
+            degree = _polynomial_degree(side, {"x"})
+            if degree == 0:
+                continue
+            if isinstance(node.op, (ast.Add, ast.Sub)):
+                role = "position" if degree == 1 else "width"
+                if degree == 1 and _polynomial_degree(side, set(names)) > 0:
+                    continue  # A phase or exponent, as in sin(k * x + p).
+            elif isinstance(node.op, ast.Mult):
+                role = "rate"
+            elif isinstance(node.op, ast.Div) and side is node.left:
+                role = "width"
+            else:
+                continue
+            for item in ast.walk(other):
+                if isinstance(item, ast.Name) and roles.get(item.id) == "other":
+                    negated = role == "position" and is_negated(node, item.id)
+                    roles[item.id] = "negated position" if negated else role
+
+    visit(tree)
+    return roles
+
+
 def _evaluate_expression_node(
     node: ast.AST, x: np.ndarray, parameters: dict[str, float]
 ) -> np.ndarray | float:
@@ -141,14 +220,27 @@ def _evaluate_expression_node(
     raise ValueError("Unsupported expression node.")
 
 
+def fit_expression_evaluator(
+    expression: str, x: np.ndarray
+) -> Callable[[dict[str, float]], np.ndarray]:
+    """Validate the expression once and return its values at ``x`` for given parameters."""
+    tree, names = _parsed_expression(expression)
+    coordinates = np.asarray(x, dtype=float)
+
+    def evaluate(parameters: dict[str, float]) -> np.ndarray:
+        if set(parameters) != set(names):
+            raise ValueError("Expression parameters do not match the supplied fit parameters.")
+        with np.errstate(all="ignore"):
+            values = np.asarray(
+                _evaluate_expression_node(tree, coordinates, parameters), dtype=float
+            )
+        return np.broadcast_to(values, coordinates.shape)
+
+    return evaluate
+
+
 def evaluate_fit_expression(
     expression: str, x: np.ndarray, parameters: dict[str, float]
 ) -> np.ndarray:
     """Evaluate only validated arithmetic and whitelisted functions on NumPy arrays."""
-    tree, names = _parsed_expression(expression)
-    if set(parameters) != set(names):
-        raise ValueError("Expression parameters do not match the supplied fit parameters.")
-    coordinates = np.asarray(x, dtype=float)
-    with np.errstate(all="ignore"):
-        values = np.asarray(_evaluate_expression_node(tree, coordinates, parameters), dtype=float)
-    return np.broadcast_to(values, coordinates.shape)
+    return fit_expression_evaluator(expression, x)(parameters)

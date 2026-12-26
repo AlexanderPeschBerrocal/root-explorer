@@ -9,6 +9,7 @@ import types
 from pathlib import Path
 
 import hist
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import uproot
@@ -531,3 +532,68 @@ def test_the_app_and_the_export_explain_buffered_entries(tmp_path):
             namespace.main()
     finally:
         sys.modules.pop(namespace.__name__, None)
+
+
+@pytest.mark.parametrize(
+    ("model", "log_y", "size", "sample"),
+    [("Exponential", True, (8.0, 6.0), (1.0, 5000)), ("Gaussian", False, (4.0, 3.0), (2.0, 100))],
+)
+def test_exported_fit_has_the_layout_of_the_app(tmp_path, monkeypatch, model, log_y, size, sample):
+    path = tmp_path / "fit.root"
+    values = np.random.default_rng(1).exponential(*sample)
+    with uproot.recreate(path) as root_file:
+        root_file["hist"] = np.histogram(values, bins=30, range=(0, 12))
+    at = AppTest.from_file(PROJECT_ROOT / "streamlit_app.py", default_timeout=30).run()
+    at.text_input(key="root_path").input(str(path)).run()
+    at.button(key="root_object_open").click().run()
+    at.slider(key="hist_fig_width").set_value(size[0]).run()
+    at.slider(key="hist_fig_height").set_value(size[1]).run()
+    next(item for item in at.checkbox if item.label == "Log y-axis").set_value(log_y).run()
+    next(item for item in at.checkbox if item.label == "Enable fit").check().run()
+    next(item for item in at.selectbox if item.label == "Fit model").select(model).run()
+    at.button(key="hist_make_plot").click().run()
+    assert not at.exception
+    result = at.session_state["root_histogram_result"]
+    assert result["fit_result"].success
+
+    monkeypatch.setattr(plt, "show", lambda: None)
+    module = types.ModuleType("exported_fit")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    exec(result["code"], module.__dict__)
+    module.main()
+    exported = plt.gcf()
+    try:
+        np.testing.assert_allclose(
+            exported.axes[0].get_position().bounds,
+            result["figure"].axes[0].get_position().bounds,
+            atol=1e-6,
+        )
+    finally:
+        plt.close(exported)
+
+
+@pytest.mark.parametrize("encoding", ["ascii", "cp1252"])
+def test_exported_fit_prints_in_any_output_encoding(tmp_path, encoding):
+    path = tmp_path / "decay.root"
+    with uproot.recreate(path) as root_file:
+        root_file["hist"] = (1000 * np.exp(-np.arange(0.5, 10) / 2.5), np.arange(11.0))
+    config = FitConfig("Custom expression", expression="A * exp(-x / τ)", use_variances=True)
+    style = {"fig_width": 7.0, "fig_height": 5.0}
+    script = tmp_path / "fit.py"
+    script.write_text(
+        generate_histogram_plot_code(
+            HistogramPlotSpec(str(path), "hist;1", style, {}, fit_config=config)
+        ),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env={**os.environ, "MPLBACKEND": "Agg", "PYTHONIOENCODING": encoding},
+        capture_output=True,
+        encoding=encoding,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert r"least squares with \u221aN errors" in result.stdout
+    assert r"\u03c4 = 2.5" in result.stdout

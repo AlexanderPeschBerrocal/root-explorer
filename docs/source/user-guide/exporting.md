@@ -46,7 +46,11 @@ quantile calculator results, and the fit model, parameters with uncertainties,
 chi-squared or sum of squared residuals, degrees of freedom and fitted bins (or
 the reason a fit failed). Exports of stored histograms with a fit print the same
 fit summary. Plot warnings shown in the app, such as an unavailable KDE, are
-printed as `ROOT Explorer warning: …`. Infinite fit bounds are exported as
+printed as `ROOT Explorer warning: …`. The check for
+[very large integers](variables-and-collections.md#numeric-precision) is only
+included if the exported plot has this warning, so export again after changing the
+input or a cut. Characters that the output encoding lacks are printed as escapes such
+as `\u221a`. Infinite fit bounds are exported as
 `float('inf')`.
 
 Input paths and non-structural styles can be edited in the generated
@@ -105,7 +109,7 @@ Use ROOT Explorer for exploratory checks and plot prototyping; keep
 final selections, calibrations and publication plots in version-controlled,
 reproducible code and retain the input dataset provenance.
 
-The same plot settings always produce the same script, also after the
+The same plot settings and data always produce the same script, also after the
 application restarts, so downloaded scripts can be compared with `diff` or
 kept under version control without spurious changes. A newer ROOT Explorer
 version can produce a different script for the same settings.
