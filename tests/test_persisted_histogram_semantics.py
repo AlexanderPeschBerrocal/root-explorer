@@ -433,15 +433,20 @@ def test_negative_bins_without_sumw2_keep_their_error(tmp_path):
     assert (result.bins_used, result.bins_excluded) == (5, 1)
 
 
-@pytest.mark.parametrize(("model", "log_y"), [("Exponential", True), ("Gaussian", False)])
-def test_exported_fit_has_the_layout_of_the_app(tmp_path, monkeypatch, model, log_y):
+@pytest.mark.parametrize(
+    ("model", "log_y", "size", "sample"),
+    [("Exponential", True, (8.0, 6.0), (1.0, 5000)), ("Gaussian", False, (4.0, 3.0), (2.0, 100))],
+)
+def test_exported_fit_has_the_layout_of_the_app(tmp_path, monkeypatch, model, log_y, size, sample):
     path = tmp_path / "fit.root"
-    values = np.random.default_rng(1).exponential(1.0, 5000)
+    values = np.random.default_rng(1).exponential(*sample)
     with uproot.recreate(path) as root_file:
         root_file["hist"] = np.histogram(values, bins=30, range=(0, 12))
     at = AppTest.from_file(PROJECT_ROOT / "streamlit_app.py", default_timeout=30).run()
     at.text_input(key="root_path").input(str(path)).run()
     at.button(key="root_object_open").click().run()
+    at.slider(key="hist_fig_width").set_value(size[0]).run()
+    at.slider(key="hist_fig_height").set_value(size[1]).run()
     next(item for item in at.checkbox if item.label == "Log y-axis").set_value(log_y).run()
     next(item for item in at.checkbox if item.label == "Enable fit").check().run()
     next(item for item in at.selectbox if item.label == "Fit model").select(model).run()

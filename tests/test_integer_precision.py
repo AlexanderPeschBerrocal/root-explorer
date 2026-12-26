@@ -300,9 +300,12 @@ def _export_request(path: Path, cut_minimum: float | None, **changes) -> PlotReq
     return PlotRequest(**{**values, **changes})
 
 
-def test_exported_script_prints_the_precision_warning_of_the_app(precision_file, tmp_path) -> None:
+def test_exported_script_prints_the_warnings_of_the_app_in_order(precision_file, tmp_path) -> None:
+    from root_explorer.app.plotting import _integer_precision_warnings
+
+    request = _export_request(precision_file, 0.0, weight_branch="packed")
     script = tmp_path / "plot.py"
-    script.write_text(_export(precision_file, 0.0), encoding="utf-8")
+    script.write_text(generate_static_plot_code(request), encoding="utf-8")
     result = subprocess.run(
         [sys.executable, str(script)],
         env={**os.environ, "MPLBACKEND": "Agg", "PYTHONIOENCODING": "utf-8"},
@@ -312,8 +315,11 @@ def test_exported_script_prints_the_precision_warning_of_the_app(precision_file,
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    (warning,) = _warnings(precision_file, VariableSpec(mode="branch", branch="a"))
-    assert f"ROOT Explorer warning: {warning}\n" in result.stdout
+    warnings = _integer_precision_warnings(request)
+    assert [warning.split()[0] for warning in warnings] == ["`a`", "`packed`"]
+    prefix = "ROOT Explorer warning: "
+    printed = [line for line in result.stdout.splitlines() if line.startswith(prefix)]
+    assert printed == [prefix + warning for warning in warnings]
 
 
 def test_exports_without_large_integers_do_not_repeat_the_check(precision_file) -> None:

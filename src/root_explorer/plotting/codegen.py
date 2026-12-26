@@ -84,8 +84,8 @@ class StaticPlotExportPlan:
 
 
 # The helpers below are vendored into exported scripts, which print the results of the
-# enabled features. The summary tables, their notes and the correlations of a scatter
-# plot, which the application always shows, are not printed.
+# enabled features. Not everything that the application shows is printed, for example
+# not the summary tables and the correlations of a scatter plot.
 
 
 def allow_any_output_encoding() -> None:
