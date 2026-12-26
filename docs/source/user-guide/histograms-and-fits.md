@@ -219,8 +219,9 @@ The output table reports parameters and approximate local covariance-based
 uncertainties where identifiable. Ordinary least squares reports the
 sum of squared residuals, not a chi-squared p-value. Variance-weighted
 least squares reports a chi-squared statistic whose interpretation depends
-on the validity of the supplied variances. Fits are also reproduced by
-**Download plot code** when enabled.
+on the validity of the supplied variances. If it is more than 10 times the number
+of degrees of freedom, a note says that the curve does not describe the data. Fits
+are also reproduced by **Download plot code** when enabled.
 
 ## Custom mathematical histogram fits
 
@@ -236,9 +237,18 @@ except for the constants `pi` and `e` and the functions `exp`, `log`,
 `sqrt`, `abs`, `sin`, `cos`, `tan`, `sinh`, `cosh`, and `tanh`.
 Arithmetic with `+`, `-`, `*`, `/`, and `**` is supported. The interface
 discovers parameters in their first-appearance order and provides controls for
-initial values and lower/upper bounds. By default, a custom parameter starts
-at 1 and is unbounded; supply appropriate initial values and bounds for
-non-linear or ill-conditioned fits.
+initial values and lower/upper bounds.
+
+By default, custom parameters are unbounded, and the fit tries several initial
+values: estimates based on the histogram and 1 for every parameter. It keeps the
+result that describes the bins best. The estimates depend on how a parameter enters
+the expression: in the example, `mu` is a position on the x axis and `sigma` a width,
+while `A` and `c` are calculated from the bin contents. If you enter bounds for a
+position, the fit starts at the highest peak between them. Initial values that you
+enter are always used, but the fit can still move away from them, for example to
+another peak that the curve describes better; bounds prevent this. Supply initial
+values and bounds if the fit does not converge or does not follow the data, for example
+for oscillating expressions.
 
 Expressions are validated against a restricted syntax tree before evaluation.
 An expression may contain at most 512 characters, 12 fit parameters, 128 syntax

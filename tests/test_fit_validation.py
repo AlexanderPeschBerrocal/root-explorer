@@ -110,7 +110,8 @@ def test_model_undefined_over_the_selected_bins_is_reported() -> None:
         _histogram(edges, np.ones(8)), FitConfig("Custom expression", expression="a * log(x)")
     )
     assert not result.success
-    assert result.message == "Model is undefined or numerically unstable over the selected bins."
+    undefined = "Model is undefined or numerically unstable over the selected bins."
+    assert result.message.startswith(f"{undefined} Try setting initial values")
     assert result.bins_used == 8
 
 
@@ -134,7 +135,10 @@ def test_optimiser_exception_is_a_nonfatal_failure(monkeypatch) -> None:
 def test_non_convergence_is_a_nonfatal_failure(monkeypatch) -> None:
     def not_converged(residual, guess, **kwargs):
         return SimpleNamespace(
-            success=False, x=np.asarray(guess), message="maximum evaluations reached"
+            success=False,
+            x=np.asarray(guess),
+            fun=residual(np.asarray(guess)),
+            message="maximum evaluations reached",
         )
 
     monkeypatch.setattr(fitting, "least_squares", not_converged)

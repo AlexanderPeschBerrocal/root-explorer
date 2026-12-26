@@ -7,15 +7,21 @@ variances such as ROOT's sqrt(N) errors of a persisted histogram without Sumw2.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 
 import hist
 import numpy as np
-from scipy.optimize import least_squares
+from scipy.optimize import OptimizeResult, least_squares
 from scipy.special import erf
 
-from .fit_expressions import discover_fit_parameters, evaluate_fit_expression
+from .fit_expressions import (
+    discover_fit_parameters,
+    evaluate_fit_expression,
+    expression_parameter_roles,
+    fit_expression_evaluator,
+)
 
 FIT_MODELS: dict[str, tuple[str, ...]] = {
     "Gaussian": ("A", "mu", "sigma"),
@@ -196,6 +202,27 @@ def _exponential_bin_integrals(
     return np.asarray(amplitude * np.exp(k * (left - x0)) * widths * factor, dtype=float)
 
 
+def _custom_bin_integrator(
+    expression: str, left: np.ndarray, right: np.ndarray
+) -> Callable[[dict[str, float]], np.ndarray]:
+    """Return a function that integrates the expression over each bin by quadrature.
+
+    A fit calls it thousands of times, so everything that does not depend on the
+    parameters is calculated once.
+    """
+    nodes, weights = np.polynomial.legendre.leggauss(32)
+    half = (right - left) / 2
+    evaluate = fit_expression_evaluator(
+        expression, ((left + right) / 2)[:, None] + half[:, None] * nodes[None, :]
+    )
+
+    def integrate(parameters: dict[str, float]) -> np.ndarray:
+        with np.errstate(all="ignore"):
+            return np.asarray(half * np.sum(evaluate(parameters) * weights, axis=1), dtype=float)
+
+    return integrate
+
+
 def model_bin_integrals(
     model: str,
     edges: np.ndarray,
@@ -209,13 +236,7 @@ def model_bin_integrals(
     if model == "Custom expression":
         if expression is None:
             raise ValueError("Missing custom fit expression.")
-        # Integrate each original bin independently, including selections with gaps.
-        nodes, weights = np.polynomial.legendre.leggauss(32)
-        mid = (edges[:-1] + edges[1:]) / 2
-        half = (edges[1:] - edges[:-1]) / 2
-        coords = mid[:, None] + half[:, None] * nodes[None, :]
-        values = evaluate_fit_expression(expression, coords, parameters)
-        return np.asarray(half * np.sum(values * weights[None, :], axis=1), dtype=float)
+        return _custom_bin_integrator(expression, edges[:-1], edges[1:])(parameters)
     if model not in FIT_MODELS:
         raise ValueError(f"Unsupported fit model: {model}")
     left, right = edges[:-1], edges[1:]
@@ -284,6 +305,79 @@ def _initial_guess(
     return guessed
 
 
+def _peak_position_and_width(
+    bin_edges: np.ndarray, values: np.ndarray, low: float = -np.inf, high: float = np.inf
+) -> tuple[float, float]:
+    """Estimate the highest peak between two positions, above a flat background."""
+    widths = bin_edges[:, 1] - bin_edges[:, 0]
+    centers = np.mean(bin_edges, axis=1)
+    density = values / widths
+    if len(density) >= 20:
+        # Average neighbours so that a single fluctuation is not taken for the peak.
+        density = np.convolve(np.pad(density, 2, mode="edge"), np.full(5, 0.2), mode="valid")
+    excess = density - np.percentile(density, 20)
+    allowed = (centers >= low) & (centers <= high)
+    if not np.any(allowed):
+        allowed[:] = True
+    peak = int(np.argmax(np.where(allowed, excess, -np.inf)))
+    # The full width at half maximum ends at the nearest lower bins on both sides.
+    lower = np.flatnonzero(excess <= excess[peak] / 2)
+    first = int(np.max(lower[lower < peak], initial=-1)) + 1
+    last = int(np.min(lower[lower > peak], initial=len(excess))) - 1
+    full_width = float(np.sum(widths[first : last + 1])) if first <= last else 0.0
+    # It is 2.355 sigma for a Gaussian.
+    return float(centers[peak]), max(full_width, float(widths[peak])) / 2.355
+
+
+def _custom_shape_guesses(
+    roles: dict[str, str],
+    limits: dict[str, tuple[float, float]],
+    bin_edges: np.ndarray,
+    values: np.ndarray,
+    *,
+    x0: float,
+) -> list[dict[str, float]]:
+    """Return alternative initial values of the parameters that are not linear.
+
+    The first describes the highest peak, the others the whole distribution. A bounded
+    position starts at the highest peak within its ``limits``. Repeated roles get
+    different values: two equal peaks would stay equal during the fit.
+    """
+    gaussian = _initial_guess("Gaussian", bin_edges, values, x0=x0)
+    peak, peak_width = _peak_position_and_width(bin_edges, values)
+    signs = {"position": 1.0, "negated position": -1.0}
+    positions = [name for name, role in roles.items() if role in signs]
+    widths = [name for name, role in roles.items() if role == "width"]
+    rates = [name for name, role in roles.items() if role == "rate"]
+    spread = [
+        gaussian["mu"] + gaussian["sigma"] * (2 * index - len(positions) + 1) / len(positions)
+        for index in range(len(positions))
+    ]
+    peaks = [peak, *spread[1:]][: len(positions)]
+    for index, name in enumerate(positions):
+        low, high = sorted(signs[roles[name]] * limit for limit in limits[name])
+        if low > bin_edges[0, 0] or high < bin_edges[-1, 1]:
+            position, width = _peak_position_and_width(bin_edges, values, low, high)
+            peaks[index] = position
+            peak_width = width if index == 0 else peak_width
+            if not low <= spread[index] <= high:
+                spread[index] = position
+    guesses: list[dict[str, float]] = []
+    for places, width, rate in (
+        (peaks, peak_width, 1 / gaussian["sigma"]),
+        (spread, gaussian["sigma"], -1 / gaussian["sigma"]),
+        (spread, peak_width, 1 / gaussian["sigma"]),
+    ):
+        guess = {name: 1.0 for name, role in roles.items() if role == "other"}
+        for name, place in zip(positions, places, strict=True):
+            guess[name] = signs[roles[name]] * place
+        guess.update({name: width * (i + 1) for i, name in enumerate(widths)})
+        guess.update({name: rate / (i + 1) for i, name in enumerate(rates)})
+        if guess not in guesses:
+            guesses.append(guess)
+    return guesses
+
+
 def _parameter_scale(
     name: str, value: float, fit_range: tuple[float, float], *, custom: bool
 ) -> float:
@@ -321,6 +415,36 @@ def _default_bounds(name: str, edges: np.ndarray) -> tuple[float, float]:
     if name.startswith("n"):
         return (1.0001, 1e4)
     return (-np.inf, np.inf)
+
+
+@dataclass(frozen=True)
+class _FitAttempt:
+    """Result of the minimisation from one start."""
+
+    converged: bool
+    values: np.ndarray
+    statistic: float
+    solution: OptimizeResult
+    natural_scales: np.ndarray
+    # Units of the variables and residuals that the minimisation used.
+    scales: np.ndarray
+    residual_scale: float
+
+
+def _is_better(first: _FitAttempt | None, second: _FitAttempt | None) -> bool:
+    """Return whether the first attempt describes the data better than the second."""
+    if first is None or second is None:
+        return first is not None
+    return first.statistic < second.statistic * (1 - 1e-6)
+
+
+def _best_attempt(attempts: list[_FitAttempt], *, converged: bool) -> _FitAttempt | None:
+    """Return the best attempt, or the earliest of several that reach the same minimum."""
+    best = None
+    for attempt in attempts:
+        if attempt.converged == converged and _is_better(attempt, best):
+            best = attempt
+    return best
 
 
 def fit_histogram_1d(
@@ -428,11 +552,32 @@ def fit_histogram_1d(
     # select the same bins must give the same parameters, and a typed range beyond
     # the histogram must not move the reference point far from the data (#192).
     x0 = float((fit_left[0] + fit_right[-1]) / 2)
-    guesses = (
-        dict.fromkeys(names, 1.0)
-        if expression is not None
-        else _initial_guess(config.model, fit_edges, selected_values, x0=x0)
-    )
+    sigma = np.sqrt(bin_variances[indices])
+    predict: Callable[[dict[str, float]], np.ndarray]
+    if expression is not None:
+        predict = _custom_bin_integrator(expression, fit_left, fit_right)
+    elif config.model == "Exponential":
+
+        def predict(parameters: dict[str, float]) -> np.ndarray:
+            return _exponential_bin_integrals(
+                fit_left, fit_right, parameters["A"], parameters["k"], x0
+            )
+
+    else:
+        intervals, step = np.append(fit_left, fit_right[-1]), 1
+        if np.any(fit_right[:-1] != fit_left[1:]):
+            # Every second interval is a selected bin, the others are the gaps that
+            # excluded bins leave.
+            intervals, step = fit_edges.ravel(), 2
+
+        def predict(parameters: dict[str, float]) -> np.ndarray:
+            return model_bin_integrals(config.model, intervals, parameters, x0=x0)[::step]
+
+    def residual(params: np.ndarray) -> np.ndarray:
+        predictions = predict(dict(zip(names, params, strict=True)))
+        return np.asarray((predictions - selected_values) / sigma, dtype=float)
+
+    initial_values = config.initial_values or {}
     allowed = set(names)
     if config.initial_values and not set(config.initial_values).issubset(allowed):
         return failed(
@@ -441,7 +586,6 @@ def fit_histogram_1d(
     if config.bounds and not set(config.bounds).issubset(allowed):
         return failed("Unknown parameter bound.", bins_used=len(indices), bins_excluded=excluded)
 
-    guess_values: list[float] = []
     lower_bounds: list[float] = []
     upper_bounds: list[float] = []
     for name in names:
@@ -457,7 +601,7 @@ def fit_histogram_1d(
             override_low, override_high = config.bounds[name]
             low = low if override_low is None else float(override_low)
             high = high if override_high is None else float(override_high)
-        value = float((config.initial_values or {}).get(name, guesses[name]))
+        initial = initial_values.get(name)
         if not np.isnan(low) and not np.isnan(high) and low >= high:
             return failed(
                 f"Bounds for {name} are empty: lower {low:g} is not below upper {high:g}. "
@@ -465,113 +609,140 @@ def fit_histogram_1d(
                 bins_used=len(indices),
                 bins_excluded=excluded,
             )
-        if not np.isfinite(value) or np.isnan(low) or np.isnan(high):
+        if (initial is not None and not np.isfinite(initial)) or np.isnan(low) or np.isnan(high):
             return failed(
                 f"Invalid initial value or bounds for {name}.",
                 bins_used=len(indices),
                 bins_excluded=excluded,
             )
-        if value < low or value > high:
-            if config.initial_values and name in config.initial_values:
-                return failed(
-                    f"Initial value for {name} lies outside its bounds.",
-                    bins_used=len(indices),
-                    bins_excluded=excluded,
-                )
-            if np.isfinite(low) and np.isfinite(high):
-                value = (low + high) / 2
-            elif np.isfinite(low):
-                value = low + max(1e-3, abs(low) * 0.01)
-            else:
-                value = high - max(1e-3, abs(high) * 0.01)
-        # scipy.optimize.least_squares requires strict interior for typical models.
-        if value == low:
-            value = float(np.nextafter(low, np.inf))
-        if value == high:
-            value = float(np.nextafter(high, -np.inf))
-        guess_values.append(value)
+        if initial is not None and not low <= initial <= high:
+            return failed(
+                f"Initial value for {name} lies outside its bounds.",
+                bins_used=len(indices),
+                bins_excluded=excluded,
+            )
         lower_bounds.append(low)
         upper_bounds.append(high)
-
-    sigma = np.sqrt(bin_variances[indices])
-
-    def residual(params: np.ndarray) -> np.ndarray:
-        params_dict = dict(zip(names, params, strict=True))
-        # Evaluate all selected original bins in one vectorised call; this also
-        # works when zero-variance bins create gaps in the selection.
-        left = fit_edges[:, 0]
-        right = fit_edges[:, 1]
-        if config.model == "Exponential":
-            predictions = _exponential_bin_integrals(
-                left, right, params_dict["A"], params_dict["k"], x0
-            )
-        else:
-            # Two-endpoint arrays are integrated independently, without
-            # interpreting the gaps between selected bins as additional bins.
-            integral_left = model_bin_integrals(
-                config.model,
-                np.concatenate((left, [right[-1]])),
-                params_dict,
-                x0=x0,
-                expression=expression,
-            )
-            if np.any(right[:-1] != left[1:]):
-                integral_left = np.array(
-                    [
-                        model_bin_integrals(
-                            config.model, pair, params_dict, x0=x0, expression=expression
-                        )[0]
-                        for pair in fit_edges
-                    ]
-                )
-            predictions = integral_left
-        return np.asarray((predictions - selected_values) / sigma, dtype=float)
-
-    # Solve for u = (p - p0) / s with a characteristic scale s per parameter, so the
-    # result does not depend on the units of x (see _parameter_scale). The residual
-    # and custom expressions still receive physical parameters and physical x.
-    start = np.asarray(guess_values, dtype=float)
     low_array = np.asarray(lower_bounds, dtype=float)
     high_array = np.asarray(upper_bounds, dtype=float)
     fitted_range = (float(fit_left[0]), float(fit_right[-1]))
-    natural_scales = np.array(
-        [
-            _parameter_scale(name, value, fitted_range, custom=expression is not None)
-            for name, value in zip(names, start, strict=True)
-        ]
-    )
-    # A parameter far from zero relative to its scale (a peak at 1e6 with width 0.01) is
-    # only resolved to eps * |p|, so a finite-difference step of sqrt(eps) * scale would
-    # span just a few rounding units. Widening the variable's unit to sqrt(|p| * scale)
-    # balances rounding against curvature in the steps; x_scale restores the natural
-    # scale for the solver's trust region, so only the finite differences change.
-    scales = natural_scales * np.sqrt(np.maximum(1.0, np.abs(start) / natural_scales))
 
-    def physical(u: np.ndarray) -> np.ndarray:
-        # Rounding in start + scales * u must not step outside the bounds.
-        return np.asarray(np.clip(start + scales * u, low_array, high_array), dtype=float)
+    def start_values(guess: dict[str, float]) -> np.ndarray:
+        """Combine the initial values entered by the user with a guess for the others."""
+        values = []
+        for name, low, high in zip(names, lower_bounds, upper_bounds, strict=True):
+            value = float(initial_values.get(name, guess[name]))
+            if value < low or value > high:
+                if np.isfinite(low) and np.isfinite(high):
+                    value = (low + high) / 2
+                elif np.isfinite(low):
+                    value = low + max(1e-3, abs(low) * 0.01)
+                else:
+                    value = high - max(1e-3, abs(high) * 0.01)
+            # scipy.optimize.least_squares requires strict interior for typical models.
+            if value == low:
+                value = float(np.nextafter(low, np.inf))
+            if value == high:
+                value = float(np.nextafter(high, -np.inf))
+            values.append(value)
+        return np.asarray(values, dtype=float)
 
-    # least_squares stops when the gradient of the cost falls below an absolute
-    # tolerance. For small yields (a normalised histogram, small weights) the residuals
-    # and their gradient are tiny from the start, so it would stop before the shape is
-    # resolved (#199). Optimise residuals divided by the typical size of the data in
-    # residual units instead: scaling all contents by c then leaves the optimisation
-    # unchanged. The statistic and covariance below are converted back.
-    residual_scale = float(np.sqrt(np.mean((selected_values / sigma) ** 2)))
-    if not np.isfinite(residual_scale) or residual_scale <= 0:
-        residual_scale = 1.0
+    def complete_custom_guess(shape: dict[str, float]) -> tuple[np.ndarray, np.ndarray] | None:
+        """Calculate the linear parameters for given values of the others.
 
-    def scaled_residual(u: np.ndarray) -> np.ndarray:
-        result = residual(physical(u)) / residual_scale
-        # Undefined model values become a huge, finite penalty; applied after scaling
-        # so that the penalty cannot shrink for large data.
-        return np.asarray(
-            np.nan_to_num(result, nan=1e100, posinf=1e100, neginf=-1e100), dtype=float
+        Returns the start values and the scale of each parameter, or None if the
+        model is undefined there.
+        """
+        placed = dict(zip(names, start_values({**dict.fromkeys(names, 1.0), **shape}), strict=True))
+        fixed = {name: placed[name] for name in names if name in {*shape, *initial_values}}
+        free = [name for name in names if name not in fixed]
+        # Without the bin contents, which would hide small contributions by rounding.
+        base = predict({**dict.fromkeys(names, 0.0), **fixed}) / sigma
+        columns = np.array(
+            [
+                predict({**dict.fromkeys(names, 0.0), **fixed, name: 1.0}) / sigma - base
+                for name in free
+            ]
+        ).reshape(len(free), len(base))
+        if not np.all(np.isfinite(base)) or not np.all(np.isfinite(columns)):
+            return None
+        norms = np.linalg.norm(columns, axis=1)
+        if not np.all(norms > 0):
+            return None
+        target = selected_values / sigma - base
+        solution = np.linalg.lstsq((columns / norms[:, None]).T, target, rcond=None)[0]
+        guess = {**fixed, **dict(zip(free, (solution / norms).tolist(), strict=True))}
+        start = start_values(guess)
+        # A linear parameter near zero, such as a small background, still varies on
+        # the scale that changes the model by the size of the data.
+        data_scale = float(np.linalg.norm(selected_values / sigma)) or 1.0
+        typical = dict(zip(free, (data_scale / norms).tolist(), strict=True))
+        half_range = 0.5 * (fitted_range[1] - fitted_range[0])
+        typical.update({name: half_range for name in shape if "position" in roles[name]})
+        scales = np.array(
+            [
+                typical.get(name) or _parameter_scale(name, value, fitted_range, custom=True)
+                for name, value in zip(names, start, strict=True)
+            ]
         )
+        return start, scales
 
-    scaled_low = np.asarray((low_array - start) / scales, dtype=float)
-    scaled_high = np.asarray((high_array - start) / scales, dtype=float)
-    try:
+    # The fit starts from each of these and keeps the best result.
+    starts: list[tuple[np.ndarray, np.ndarray]] = []
+    roles: dict[str, str] = {}
+    guess = dict.fromkeys(names, 1.0)
+    if expression is None:
+        guess = _initial_guess(config.model, fit_edges, selected_values, x0=x0)
+    elif set(names) - set(initial_values):
+        roles = expression_parameter_roles(expression)
+        limits = dict(zip(names, zip(lower_bounds, upper_bounds, strict=True), strict=True))
+        for shape in _custom_shape_guesses(roles, limits, fit_edges, selected_values, x0=x0):
+            completed = complete_custom_guess(shape)
+            if completed is not None:
+                starts.append(completed)
+    start = start_values(guess)
+    natural = [
+        _parameter_scale(name, value, fitted_range, custom=expression is not None)
+        for name, value in zip(names, start, strict=True)
+    ]
+    starts.append((start, np.array(natural)))
+
+    def solve(start: np.ndarray, natural_scales: np.ndarray, max_nfev: int) -> _FitAttempt:
+        # Solve for u = (p - p0) / s with a characteristic scale s per parameter, so the
+        # result does not depend on the units of x (see _parameter_scale). The residual
+        # and custom expressions still receive physical parameters and physical x.
+        #
+        # A parameter far from zero relative to its scale (a peak at 1e6 with width 0.01) is
+        # only resolved to eps * |p|, so a finite-difference step of sqrt(eps) * scale would
+        # span just a few rounding units. Widening the variable's unit to sqrt(|p| * scale)
+        # balances rounding against curvature in the steps; x_scale restores the natural
+        # scale for the solver's trust region, so only the finite differences change.
+        scales = natural_scales * np.sqrt(np.maximum(1.0, np.abs(start) / natural_scales))
+
+        def physical(u: np.ndarray) -> np.ndarray:
+            # Rounding in start + scales * u must not step outside the bounds.
+            return np.asarray(np.clip(start + scales * u, low_array, high_array), dtype=float)
+
+        # least_squares stops when the gradient of the cost falls below an absolute
+        # tolerance. For small yields (a normalised histogram, small weights) the residuals
+        # and their gradient are tiny from the start, so it would stop before the shape is
+        # resolved (#199). Optimise residuals divided by the typical size of the data in
+        # residual units instead: scaling all contents by c then leaves the optimisation
+        # unchanged. The statistic and covariance below are converted back.
+        residual_scale = float(np.sqrt(np.mean((selected_values / sigma) ** 2)))
+        if not np.isfinite(residual_scale) or residual_scale <= 0:
+            residual_scale = 1.0
+
+        def scaled_residual(u: np.ndarray) -> np.ndarray:
+            result = residual(physical(u)) / residual_scale
+            # Undefined model values become a huge, finite penalty; applied after scaling
+            # so that the penalty cannot shrink for large data.
+            return np.asarray(
+                np.nan_to_num(result, nan=1e100, posinf=1e100, neginf=-1e100), dtype=float
+            )
+
+        scaled_low = np.asarray((low_array - start) / scales, dtype=float)
+        scaled_high = np.asarray((high_array - start) / scales, dtype=float)
         solution = least_squares(
             scaled_residual,
             np.zeros(nparams),
@@ -579,29 +750,73 @@ def fit_histogram_1d(
             # Not "jac": scaling by the Jacobian lets weakly constrained parameters (a
             # large Crystal Ball n) take huge steps into flat regions of the chi-square.
             x_scale=natural_scales / scales,
-            max_nfev=3000,
+            max_nfev=max_nfev,
         )
-    except (ValueError, RuntimeError, FloatingPointError, OverflowError, TypeError) as exc:
-        return failed(f"Fit failed: {exc}", bins_used=len(indices), bins_excluded=excluded)
-
-    if not solution.success or not np.all(np.isfinite(solution.x)):
-        return failed(
-            f"Fit did not converge: {solution.message}",
-            bins_used=len(indices),
-            bins_excluded=excluded,
+        return _FitAttempt(
+            converged=bool(solution.success),
+            values=physical(solution.x),
+            statistic=residual_scale**2 * float(np.sum(solution.fun**2)),
+            solution=solution,
+            natural_scales=natural_scales,
+            scales=scales,
+            residual_scale=residual_scale,
         )
 
-    parameters = dict(zip(names, (float(x) for x in physical(solution.x)), strict=True))
-    statistic = residual_scale**2 * float(np.sum(solution.fun**2))
+    failure = ""
+    attempts: list[_FitAttempt] = []
+
+    def run(start: np.ndarray, natural_scales: np.ndarray, max_nfev: int) -> None:
+        nonlocal failure
+        try:
+            attempt = solve(start, natural_scales, max_nfev)
+        except (ValueError, RuntimeError, FloatingPointError, OverflowError, TypeError) as exc:
+            failure = failure or f"Fit failed: {exc}"
+            return
+        if not attempt.converged:
+            failure = failure or f"Fit did not converge: {attempt.solution.message}"
+        if np.all(np.isfinite(attempt.values)):
+            attempts.append(attempt)
+
+    # The starts share the step limit of a single fit.
+    max_steps = 3000
+    for start, natural_scales in starts:
+        run(start, natural_scales, max_steps // len(starts))
+    unfinished = _best_attempt(attempts, converged=False)
+    best = _best_attempt(attempts, converged=True)
+    if unfinished is not None and len(starts) > 1 and _is_better(unfinished, best):
+        # Do not replace the best curve by a worse one that finished earlier.
+        run(unfinished.values, unfinished.natural_scales, max_steps - max_steps // len(starts))
+        unfinished = _best_attempt(attempts, converged=False)
+        best = _best_attempt(attempts, converged=True)
+    if expression is None:
+        hint = ""
+    elif set(names) - set(initial_values):
+        hint = (
+            " Try setting initial values: without them, the fit starts from estimates based "
+            "on the histogram and from 1 for every parameter."
+        )
+    else:
+        hint = " Try other initial values or bounds."
+    if best is None:
+        return failed(failure + hint, bins_used=len(indices), bins_excluded=excluded)
+    solution, scales, residual_scale = best.solution, best.scales, best.residual_scale
+
+    parameters = dict(zip(names, best.values.tolist(), strict=True))
+    statistic = best.statistic
     if not np.isfinite(statistic) or float(np.sum(solution.fun**2)) > 1e150:
         return failed(
-            "Model is undefined or numerically unstable over the selected bins.",
+            "Model is undefined or numerically unstable over the selected bins." + hint,
             bins_used=len(indices),
             bins_excluded=excluded,
         )
     ndof = len(indices) - nparams
     uncertainties: dict[str, float | None] = dict.fromkeys(parameters)
     notes = []
+    if _is_better(unfinished, best):
+        notes.append(
+            "Another curve describes the data better, but its fit did not converge. Try setting "
+            "initial values or bounds, or use fewer parameters."
+        )
     try:
         # Normalise the Jacobian columns to unit length so that the rank test does not
         # depend on units; the physical column norms are divided out again below.
@@ -643,6 +858,12 @@ def fit_histogram_1d(
             else "stored variances were not positive and finite"
         )
         notes.append(f"{excluded} bin(s) excluded because {reason}.")
+    if config.use_variances and statistic > 10 * ndof:
+        notes.append(
+            f"The chi-squared per degree of freedom is {statistic / ndof:.3g}, so the curve does "
+            "not describe the data within the errors. Other initial values, another fit range or "
+            "another model may help."
+        )
     return FitResult(
         config.model,
         True,
