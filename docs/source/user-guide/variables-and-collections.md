@@ -107,6 +107,11 @@ bounds (`minimum <= value <= maximum`). Leave a bound blank for an open end.
 A bound that is not a number (for example a typo or `nan`), or a minimum greater
 than the maximum, prevents plot generation until corrected; it never silently
 becomes an open bound. `inf` and `-inf` are valid and act as open bounds.
+If you select a file or tree that does not offer the branch of a cut, the cut is
+removed and a message says so; its limits never move to another branch. **Use weights**
+is switched off in the same way if the weight branch is missing. If the plot controls
+disappear in between, for example after a typo in the path, all their settings are
+reset without a message.
 Non-finite cut values fail the cut. Event-level cuts, such as `MET_pt` or a
 per-event reduction such as `max(Muon_pt)`, are repeated for all plotted objects
 in each event, so they keep or reject the objects of an event together. For
