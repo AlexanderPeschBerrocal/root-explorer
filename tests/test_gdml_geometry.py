@@ -726,12 +726,23 @@ def test_references_resolve_from_every_define_block(tmp_path):
     ids=["spaces", "percent", "comments"],
 )
 def test_the_reason_of_a_parse_error_is_found_quickly_in_crafted_files(tmp_path, crafted) -> None:
-    # The search time grew with the square of the length: here to more than ten seconds.
+    # For spaces and comments, the search time grew with the square of the length: here
+    # to more than ten seconds.
     text = _single('<box name="shape" x="&w;" y="2" z="2"/>') + crafted
     start = time.monotonic()
     with pytest.raises(ET.ParseError, match="undefined entity"):
         _scene(tmp_path, text)
     assert time.monotonic() - start < 3
+
+
+def test_a_comment_that_ends_like_a_start_does_not_hide_an_external_entity(tmp_path) -> None:
+    text = _single("&solids;").replace(
+        '<?xml version="1.0"?>',
+        '<?xml version="1.0"?>\n<!DOCTYPE gdml [<!-- old <!-->'
+        '<!ENTITY solids SYSTEM "solids.xml">]>',
+    )
+    with pytest.raises(ValueError, match="include other files via XML entities"):
+        _scene(tmp_path, text)
 
 
 def test_external_parameter_entities_are_explained(tmp_path) -> None:

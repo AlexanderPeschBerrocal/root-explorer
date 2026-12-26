@@ -502,8 +502,7 @@ class SceneBuilder:
             # <!ENTITY name SYSTEM "part.xml"> fail with an "undefined entity" error.
             text = self.gdml_path.read_text(encoding="utf-8", errors="replace")
             # Ignore commented-out declarations.
-            before, *comments = text.split("<!--")
-            uncommented = before + "".join(part.partition("-->")[2] for part in comments)
+            uncommented = re.sub(r"<!--.*?(?:-->|\Z)", "", text, flags=re.DOTALL)
             if "undefined entity" in str(exc) and EXTERNAL_ENTITY.search(uncommented):
                 raise ValueError(
                     "GDML files that include other files via XML entities "
