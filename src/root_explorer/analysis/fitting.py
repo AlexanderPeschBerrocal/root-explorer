@@ -417,6 +417,36 @@ def _default_bounds(name: str, edges: np.ndarray) -> tuple[float, float]:
     return (-np.inf, np.inf)
 
 
+@dataclass(frozen=True)
+class _FitAttempt:
+    """Result of the minimisation from one start."""
+
+    converged: bool
+    values: np.ndarray
+    statistic: float
+    solution: OptimizeResult
+    natural_scales: np.ndarray
+    # Units of the variables and residuals that the minimisation used.
+    scales: np.ndarray
+    residual_scale: float
+
+
+def _is_better(first: _FitAttempt | None, second: _FitAttempt | None) -> bool:
+    """Return whether the first attempt describes the data better than the second."""
+    if first is None or second is None:
+        return first is not None
+    return first.statistic < second.statistic * (1 - 1e-6)
+
+
+def _best_attempt(attempts: list[_FitAttempt], *, converged: bool) -> _FitAttempt | None:
+    """Return the best attempt, or the earliest of several that reach the same minimum."""
+    best = None
+    for attempt in attempts:
+        if attempt.converged == converged and _is_better(attempt, best):
+            best = attempt
+    return best
+
+
 def fit_histogram_1d(
     histogram: hist.Hist,
     config: FitConfig,
@@ -677,10 +707,7 @@ def fit_histogram_1d(
     ]
     starts.append((start, np.array(natural)))
 
-    def solve(
-        start: np.ndarray, natural_scales: np.ndarray, max_nfev: int
-    ) -> tuple[OptimizeResult, np.ndarray, np.ndarray, float]:
-        """Minimise from one start; return also the values, their units and the scale."""
+    def solve(start: np.ndarray, natural_scales: np.ndarray, max_nfev: int) -> _FitAttempt:
         # Solve for u = (p - p0) / s with a characteristic scale s per parameter, so the
         # result does not depend on the units of x (see _parameter_scale). The residual
         # and custom expressions still receive physical parameters and physical x.
@@ -725,25 +752,42 @@ def fit_histogram_1d(
             x_scale=natural_scales / scales,
             max_nfev=max_nfev,
         )
-        return solution, physical(solution.x), scales, residual_scale
+        return _FitAttempt(
+            converged=bool(solution.success),
+            values=physical(solution.x),
+            statistic=residual_scale**2 * float(np.sum(solution.fun**2)),
+            solution=solution,
+            natural_scales=natural_scales,
+            scales=scales,
+            residual_scale=residual_scale,
+        )
 
-    best: tuple[OptimizeResult, np.ndarray, np.ndarray, float] | None = None
-    best_statistic = np.inf
     failure = ""
-    for start, natural_scales in starts:
+    attempts: list[_FitAttempt] = []
+
+    def run(start: np.ndarray, natural_scales: np.ndarray, max_nfev: int) -> None:
+        nonlocal failure
         try:
-            attempt = solve(start, natural_scales, 3000 // len(starts))
+            attempt = solve(start, natural_scales, max_nfev)
         except (ValueError, RuntimeError, FloatingPointError, OverflowError, TypeError) as exc:
             failure = failure or f"Fit failed: {exc}"
-            continue
-        solution, values_found, _, residual_scale = attempt
-        if not solution.success or not np.all(np.isfinite(values_found)):
-            failure = failure or f"Fit did not converge: {solution.message}"
-            continue
-        attempt_statistic = residual_scale**2 * float(np.sum(solution.fun**2))
-        # Prefer the earlier start if both reach the same minimum.
-        if best is None or attempt_statistic < best_statistic * (1 - 1e-6):
-            best, best_statistic = attempt, attempt_statistic
+            return
+        if not attempt.converged:
+            failure = failure or f"Fit did not converge: {attempt.solution.message}"
+        if np.all(np.isfinite(attempt.values)):
+            attempts.append(attempt)
+
+    # The starts share the step limit of a single fit.
+    max_steps = 3000
+    for start, natural_scales in starts:
+        run(start, natural_scales, max_steps // len(starts))
+    unfinished = _best_attempt(attempts, converged=False)
+    best = _best_attempt(attempts, converged=True)
+    if unfinished is not None and len(starts) > 1 and _is_better(unfinished, best):
+        # Do not replace the best curve by a worse one that finished earlier.
+        run(unfinished.values, unfinished.natural_scales, max_steps - max_steps // len(starts))
+        unfinished = _best_attempt(attempts, converged=False)
+        best = _best_attempt(attempts, converged=True)
     if best is None:
         if expression is not None:
             failure += (
@@ -751,10 +795,10 @@ def fit_histogram_1d(
                 "on the histogram and from 1 for every parameter."
             )
         return failed(failure, bins_used=len(indices), bins_excluded=excluded)
-    solution, values_found, scales, residual_scale = best
+    solution, scales, residual_scale = best.solution, best.scales, best.residual_scale
 
-    parameters = dict(zip(names, values_found.tolist(), strict=True))
-    statistic = residual_scale**2 * float(np.sum(solution.fun**2))
+    parameters = dict(zip(names, best.values.tolist(), strict=True))
+    statistic = best.statistic
     if not np.isfinite(statistic) or float(np.sum(solution.fun**2)) > 1e150:
         return failed(
             "Model is undefined or numerically unstable over the selected bins.",
@@ -764,6 +808,11 @@ def fit_histogram_1d(
     ndof = len(indices) - nparams
     uncertainties: dict[str, float | None] = dict.fromkeys(parameters)
     notes = []
+    if _is_better(unfinished, best):
+        notes.append(
+            "Another curve describes the data better, but its fit did not converge. Try setting "
+            "initial values or bounds, or use fewer parameters."
+        )
     try:
         # Normalise the Jacobian columns to unit length so that the rank test does not
         # depend on units; the physical column norms are divided out again below.

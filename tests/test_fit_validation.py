@@ -134,7 +134,10 @@ def test_optimiser_exception_is_a_nonfatal_failure(monkeypatch) -> None:
 def test_non_convergence_is_a_nonfatal_failure(monkeypatch) -> None:
     def not_converged(residual, guess, **kwargs):
         return SimpleNamespace(
-            success=False, x=np.asarray(guess), message="maximum evaluations reached"
+            success=False,
+            x=np.asarray(guess),
+            fun=residual(np.asarray(guess)),
+            message="maximum evaluations reached",
         )
 
     monkeypatch.setattr(fitting, "least_squares", not_converged)

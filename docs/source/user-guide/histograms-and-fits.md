@@ -220,8 +220,8 @@ uncertainties where identifiable. Ordinary least squares reports the
 sum of squared residuals, not a chi-squared p-value. Variance-weighted
 least squares reports a chi-squared statistic whose interpretation depends
 on the validity of the supplied variances. If it is more than 10 times the number
-of degrees of freedom, a note says that the curve does not describe the data. Fits are also reproduced by
-**Download plot code** when enabled.
+of degrees of freedom, a note says that the curve does not describe the data. Fits
+are also reproduced by **Download plot code** when enabled.
 
 ## Custom mathematical histogram fits
 

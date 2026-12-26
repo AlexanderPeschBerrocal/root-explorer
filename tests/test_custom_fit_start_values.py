@@ -121,17 +121,86 @@ def test_a_small_unit_of_x_does_not_hide_a_linear_term(unit) -> None:
     assert result.parameters["mu"] / unit == pytest.approx(0.6, abs=0.01)
 
 
-def test_a_threshold_is_found_from_the_start_at_one() -> None:
-    # The estimates for a peak lead to a worse minimum far above the threshold at 10.
-    rng = np.random.default_rng(1)
+def _record_minimisations(monkeypatch) -> list[tuple[bool, float]]:
+    """Record whether each minimisation converged, and its sum of squares."""
+    from root_explorer.analysis import fitting
+
+    minimise = fitting.least_squares
+    recorded = []
+
+    def recording(*args, **options):
+        solution = minimise(*args, **options)
+        recorded.append((bool(solution.success), float(np.sum(solution.fun**2))))
+        return solution
+
+    monkeypatch.setattr(fitting, "least_squares", recording)
+    return recorded
+
+
+def _threshold_sample() -> hist.Hist:
+    rng = np.random.default_rng(500)
     values = rng.uniform(10, 100, 20000)
     density = np.sqrt(values - 10) * np.exp(-values / 25)
-    values = values[rng.uniform(size=len(values)) < density / density.max()][:200]
-    result = _fit(
-        _histogram(values, 90, 10, 100), "A * sqrt(abs(x - t)) * exp(-x / u)", use_variances=True
-    )
+    kept = values[rng.uniform(size=len(values)) < density / density.max()][:500]
+    return _histogram(kept, 100, 10, 100)
+
+
+def _peak_on_decay_sample() -> hist.Hist:
+    rng = np.random.default_rng(1500)
+    values = np.concatenate((rng.normal(91, 2.5, 100), 20 + rng.exponential(40, 500)))
+    return _histogram(values, 100, 20, 160)
+
+
+@pytest.mark.parametrize(
+    ("sample", "expression", "best"),
+    [
+        # A narrow peak at the mean of the distribution.
+        (_peak_on_decay_sample, "A * exp(-0.5 * ((x - m) / s)**2) + B * exp(-x / t)", 2),
+        # The value 1 for every parameter.
+        (_threshold_sample, "A * sqrt(abs(x - t)) * exp(-x / u)", 3),
+    ],
+)
+def test_later_starts_can_give_the_best_result(monkeypatch, sample, expression, best) -> None:
+    recorded = _record_minimisations(monkeypatch)
+    result = _fit(sample(), expression)
     assert result.success, result.message
-    assert result.parameters["t"] == pytest.approx(10, abs=2)
+    sums = [total if converged else np.inf for converged, total in recorded]
+    assert int(np.argmin(sums)) == best
+    assert min(sums[:best]) > 1.05 * sums[best]
+
+
+def test_the_best_start_continues_if_it_runs_out_of_steps(monkeypatch) -> None:
+    # Only m + d is defined, so the start that finds the peak needs many steps. The
+    # others finish early with a curve that misses it.
+    rng = np.random.default_rng(1)
+    values = np.concatenate((rng.normal(40, 4, 9000), rng.uniform(0, 100, 21000)))
+    histogram = _histogram(values, 40, 0, 100)
+    recorded = _record_minimisations(monkeypatch)
+    result = _fit(histogram, "A * exp(-0.5 * ((x - (m + d)) / s)**2) + c")
+    assert result.success, result.message
+    assert result.parameters["m"] + result.parameters["d"] == pytest.approx(40, abs=0.5)
+    assert len(recorded) == 5
+    assert "Another curve" not in result.message
+
+
+def test_a_better_unfinished_curve_is_noted(monkeypatch) -> None:
+    from root_explorer.analysis import fitting
+
+    minimise = fitting.least_squares
+
+    def only_poor_fits_converge(*args, **options):
+        solution = minimise(*args, **options)
+        solution.success = float(np.sum(solution.fun**2)) > 1
+        return solution
+
+    rng = np.random.default_rng(0)
+    values = np.concatenate((rng.normal(40, 4, 9000), rng.uniform(0, 100, 21000)))
+    histogram = _histogram(values, 40, 0, 100)
+    expression = "A * exp(-0.5 * ((x - (m + d)) / s)**2) + c"
+    monkeypatch.setattr(fitting, "least_squares", only_poor_fits_converge)
+    result = _fit(histogram, expression)
+    assert result.success, result.message
+    assert "Another curve describes the data better, but its fit did not converge" in result.message
 
 
 @pytest.mark.parametrize(

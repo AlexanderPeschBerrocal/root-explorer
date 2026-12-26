@@ -132,7 +132,8 @@ def expression_parameter_roles(expression: str) -> dict[str, str]:
     ``linear`` parameters scale or shift the model and can be calculated once the
     others are known. The others are named by their relation to ``x``: ``position``
     (``x - p``), ``negated position`` (``x + p``), ``width`` (``x / p`` or added to a
-    power of ``x``), ``rate`` (``x * p``) or ``other``.
+    power of ``x``), ``rate`` (``x * p``) or ``other``. This is a heuristic: in unusual
+    forms, the role can differ from the meaning of the parameter.
     """
     tree, names = _parsed_expression(expression)
     linear: set[str] = set()
