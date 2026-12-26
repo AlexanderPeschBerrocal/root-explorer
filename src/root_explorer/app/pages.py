@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 
 import pandas as pd
 import streamlit as st
@@ -147,10 +148,20 @@ def render_root_objects_browser(
                     )
                 ).casefold()
             )
+        # Name the cycle of objects that are listed with several cycles. The compact
+        # table and the selector below have no column for it.
+        cycles = Counter(info.path for info in objects)
+        labels = {
+            info.qualified_path: (
+                f"{info.qualified_path if cycles[info.path] > 1 else info.path} ({info.classname})"
+            )
+            for info in objects
+        }
         dataframe = pd.DataFrame(
             [
                 {
-                    "object": _root_object_display_name(info),
+                    "object": _root_object_display_name(info)
+                    + (f";{info.cycle}" if compact and cycles[info.path] > 1 else ""),
                     "ROOT class": info.classname,
                     "kind": info.kind,
                     "cycle": info.cycle,
@@ -204,11 +215,7 @@ def render_root_objects_browser(
                 "Object to inspect",
                 candidate_paths,
                 index=candidate_paths.index(opened_path) if opened_path in candidate_paths else 0,
-                format_func=lambda path: next(
-                    f"{info.path} ({info.classname})"
-                    for info in candidates
-                    if info.qualified_path == path
-                ),
+                format_func=labels.__getitem__,
                 key=f"root_object_target_{target_key}",
                 help="Use this selector if clicking a row does not select it.",
             )

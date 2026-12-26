@@ -13,6 +13,7 @@ from streamlit.testing.v1 import AppTest
 
 from root_explorer.app.controls import rapidity_default
 from root_explorer.app.main import APP_ICON
+from root_explorer.io import histograms as root_histograms
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -1283,3 +1284,35 @@ def test_static_plot_code_export_failure_keeps_the_plot(monkeypatch) -> None:
     warnings: list[str] = []
     assert plotting._safe_generate_plot_code(None, warnings) is None  # type: ignore[arg-type]
     assert warnings == ["Plot-code export unavailable: could not get source code"]
+
+
+def _write_cycles(path: Path) -> None:
+    """Write two cycles of ``h``, filled once and twice, and one cycle of ``other``."""
+    with uproot.recreate(path) as file:
+        for entries in (1, 2):
+            file["folder/h"] = np.histogram(np.zeros(entries), bins=3, range=(-1, 2))
+        file["other"] = np.histogram(np.zeros(5), bins=3, range=(-1, 2))
+
+
+def test_every_listed_cycle_can_be_opened(tmp_path) -> None:
+    path = tmp_path / "cycles.root"
+    _write_cycles(path)
+    at = _load_root_file(make_app_test(), path)
+
+    def selector():
+        return next(box for box in at.selectbox if box.label == "Object to inspect")
+
+    assert [option.split(" (")[0] for option in selector().options] == ["folder/h", "other"]
+    at.toggle(key="root_object_show_all_cycles").set_value(True).run()
+    names = [option.split(" (")[0] for option in selector().options]
+    assert names == ["folder/h;1", "folder/h;2", "other"]
+
+    for name, entries in (("folder/h;1", 1), ("folder/h;2", 2), ("folder/h;1", 1)):
+        selector().select_index(names.index(name)).run()
+        at.button(key="root_object_open").click().run()
+        assert not at.exception
+        assert at.session_state["root_inspector_open"][1] == name
+        table = next(frame.value for frame in at.dataframe if "object" in frame.value.columns)
+        assert [text.strip(" ↳") for text in table["object"]] == ["folder", "h;1", "h;2", "other"]
+        contents = root_histograms.read_histogram(str(path), name).histogram.values()
+        assert contents.sum() == entries
