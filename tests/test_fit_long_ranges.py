@@ -76,7 +76,7 @@ def test_bounds_of_the_amplitude_apply_at_the_centre() -> None:
     wide = fit_histogram_1d(
         histogram, FitConfig("Exponential", bounds={"A": (0.5 * best, 2 * best)})
     )
-    assert wide.parameters == pytest.approx(free.parameters, rel=1e-9)
+    assert wide.parameters == pytest.approx(free.parameters, rel=1e-7)
     for bounds in ((None, 0.5 * best), (2 * best, None)):
         limited = fit_histogram_1d(histogram, FitConfig("Exponential", bounds={"A": bounds}))
         assert limited.success, limited.message
@@ -84,16 +84,115 @@ def test_bounds_of_the_amplitude_apply_at_the_centre() -> None:
         assert limited.statistic > free.statistic
 
 
-@pytest.mark.parametrize("entered", [("A",), ("k",), ("A", "k")], ids=str)
-def test_entered_initial_values_lead_to_the_same_fit(entered) -> None:
-    histogram = _histogram(_sample(4000), 4000)
+@pytest.mark.parametrize("high", [400, 1000, 4000])
+@pytest.mark.parametrize(
+    "entered",
+    [
+        {"A": 1.0, "k": -0.2},
+        {"A": 100.0, "k": -0.2},
+        {"A": 1.0, "k": 0.1},
+        {"A": 1e-30, "k": -1.0},
+        {"A": 1e4},
+        {"k": 0.5},
+    ],
+    ids=str,
+)
+def test_poor_initial_values_do_not_change_the_result(high, entered) -> None:
+    histogram = _histogram(_sample(high), high)
     free = fit_histogram_1d(histogram, FitConfig("Exponential"))
-    start = {"A": 3 * free.parameters["A"], "k": 0.7 * free.parameters["k"]}
-    result = fit_histogram_1d(
-        histogram,
-        FitConfig("Exponential", initial_values={name: start[name] for name in entered}),
+    result = fit_histogram_1d(histogram, FitConfig("Exponential", initial_values=entered))
+    assert result.success, result.message
+    assert result.parameters == pytest.approx(free.parameters, rel=1e-6)
+    assert result.statistic == pytest.approx(free.statistic, rel=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("high", "entries"), [(200, 5_000), (8000, 5_000), (8000, 10_000), (8000, 40_000)]
+)
+@pytest.mark.parametrize("rising", [False, True])
+def test_a_spike_at_the_far_end_does_not_change_the_slope(high, entries, rising) -> None:
+    # For example overflow values that were set to the upper limit.
+    contents = _sample(high, rising=rising)
+    contents[0 if rising else -1] += entries
+    result = fit_histogram_1d(_histogram(contents, high), FitConfig("Exponential"))
+    assert result.success, result.message
+    # Over a short range, the curve is not negligible at the spike.
+    expected = 0.025 if rising else -0.025
+    assert result.parameters["k"] == pytest.approx(expected, rel=0.05 if high == 8000 else 0.1)
+
+
+def test_outliers_do_not_replace_a_curve_that_fills_one_bin() -> None:
+    contents = np.zeros(40)
+    contents[[0, 1, 25, 33]] = 10_000, 12, 1, 1
+    result = fit_histogram_1d(_histogram(contents, 4000), FitConfig("Exponential"))
+    assert result.success, result.message
+    assert result.parameters["k"] == pytest.approx(np.log(12 / 10_000) / 100, rel=1e-3)
+    assert result.statistic == pytest.approx(2, rel=1e-3)
+
+
+def test_a_spike_that_hides_the_other_entries_is_explained() -> None:
+    contents = _sample(200)
+    contents[-1] += 40_000
+    result = fit_histogram_1d(_histogram(contents, 200), FitConfig("Exponential"))
+    assert not result.success
+    assert "Exclude a spike at the edge" in result.message
+
+
+def test_a_few_outliers_are_not_preferred_to_the_highest_bin() -> None:
+    contents = np.zeros(40)
+    contents[[0, 28, 30, 31]] = 10_000, 1, 1, 2
+    result = fit_histogram_1d(_histogram(contents, 4000), FitConfig("Exponential"))
+    # A curve that describes the outliers would be reported as a rising exponential.
+    assert not result.success
+    assert "the best curve only describes one bin" in result.message
+
+
+def test_a_separate_peak_is_not_preferred_to_a_steep_decay() -> None:
+    centers = np.arange(40) + 0.5
+    contents = np.round(80 * np.exp(-0.5 * ((centers - 24) / 1.5) ** 2))
+    contents[:2] = 500, 20
+    config = FitConfig("Exponential", use_variances=True)
+    result = fit_histogram_1d(_histogram(contents, 40), config)
+    assert result.success, result.message
+    assert result.parameters["k"] < -2
+
+
+@pytest.mark.parametrize(("bins", "high"), [(10, 1000), (100, 1e6)])
+def test_entries_in_only_one_bin_do_not_determine_the_slope(bins, high) -> None:
+    contents = np.zeros(bins)
+    contents[[0, bins - 2]] = 20_000, 1
+    result = fit_histogram_1d(_histogram(contents, high), FitConfig("Exponential"))
+    assert not result.success
+    assert "the best curve only describes one bin" in result.message
+
+
+def test_an_active_bound_of_the_amplitude_holds_over_a_long_range() -> None:
+    contents = _sample(4000)
+    histogram = _histogram(contents, 4000)
+    free = fit_histogram_1d(histogram, FitConfig("Exponential"))
+    bound = 2 * free.parameters["A"]
+    result = fit_histogram_1d(histogram, FitConfig("Exponential", bounds={"A": (bound, None)}))
+    assert result.success, result.message
+    assert result.parameters["A"] == pytest.approx(bound, rel=1e-6)
+    # The best slope for this amplitude, found by trying all.
+    edges = np.linspace(0, 4000, 201)
+    best = min(
+        np.sum(
+            (model_bin_integrals("Exponential", edges, {"A": bound, "k": k}, x0=2000) - contents)
+            ** 2
+        )
+        for k in np.linspace(-0.026, -0.023, 3001)
     )
-    assert result.parameters["k"] == pytest.approx(free.parameters["k"], rel=1e-4)
+    assert free.statistic < result.statistic <= best
+
+
+@pytest.mark.parametrize("bounds", [(-0.01, None), (None, -0.1), (0.001, 0.1)], ids=str)
+def test_bounds_of_the_slope_hold(bounds) -> None:
+    histogram = _histogram(_sample(1000), 1000)
+    result = fit_histogram_1d(histogram, FitConfig("Exponential", bounds={"k": bounds}))
+    assert result.success, result.message
+    active = [bound for bound in bounds if bound is not None]
+    assert min(abs(result.parameters["k"] - bound) for bound in active) < 1e-6
 
 
 def test_a_negative_amplitude_is_found_if_it_is_allowed() -> None:

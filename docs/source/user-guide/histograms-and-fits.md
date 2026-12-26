@@ -205,7 +205,10 @@ content and the fit curve shows the model's prediction for the in-range entries
 alone. Parameter guesses and physically meaningful default bounds
 (for example `A ≥ 0`, `sigma > 0`, `alpha` in [0.001, 100] and `n` in
 [1.0001, 10⁴]) are provided automatically; both can be overridden under
-**Override initial parameters and bounds**. If you enter only a lower or only an
+**Override initial parameters and bounds**. The fit of an Exponential compares all
+slopes, so initial values do not change its result. If a curve would only describe one
+bin, such as overflow values collected in the last bin, it prefers a curve that
+describes the other bins, if these hold enough entries. If you enter only a lower or only an
 upper bound, the default bound on the other side is kept. An invalid entry in a
 fit range or parameter field is marked with a warning next to the field, and the
 fit then fails with a message while the histogram is still drawn; `inf` and
