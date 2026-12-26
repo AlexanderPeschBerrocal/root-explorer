@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import hist
 import numpy as np
-from scipy.optimize import OptimizeResult, least_squares
+from scipy.optimize import OptimizeResult, least_squares, minimize_scalar
 from scipy.special import erf
 
 from .fit_expressions import (
@@ -329,6 +329,159 @@ def _peak_position_and_width(
     return float(centers[peak]), max(full_width, float(widths[peak])) / 2.355
 
 
+@dataclass(frozen=True)
+class _ExponentialScan:
+    """Best exponential found by a scan over all slopes."""
+
+    k: float
+    # The amplitude at ``position``, where the curve has most of its weight in the fit.
+    position: float
+    amplitude: float
+    # Whether a bound of A at the centre limits the amplitude.
+    limited: bool
+    # Whether the curve only describes one bin, and whether it is steep within that bin.
+    single_bin: bool
+    steep: bool
+    # False if steeper and steeper curves, which only fill one bin, are equally good.
+    determined: bool
+    # Whether a curve that mainly describes one bin fits clearly better.
+    other_is_better: bool
+
+
+def _scan_exponential(
+    left: np.ndarray,
+    right: np.ndarray,
+    values: np.ndarray,
+    sigma: np.ndarray,
+    *,
+    amplitude_limits: tuple[float, float],
+    slope_limits: tuple[float, float],
+) -> _ExponentialScan | None:
+    """Find the least-squares exponential without initial values.
+
+    For a given slope, the best amplitude follows directly from the bin contents, so
+    only the slope has to be searched. The limits of the amplitude apply at the centre
+    of the bins. Returns None if no slope gives a curve that differs from zero.
+    """
+    low, high = float(left[0]), float(right[-1])
+    widths = right - left
+    size = float(np.max(np.abs(values / sigma)))
+    if not np.isfinite(size) or size <= 0:
+        return None
+    target = values / sigma / size
+
+    def curves(k: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Return shape, amplitude, freely chosen amplitude and cost for each slope.
+
+        The amplitudes apply at the end of the range where the curve is highest, so
+        that nothing overflows.
+        """
+        steepness = np.abs(k)[:, None]
+        distance = np.where(k[:, None] > 0, high - right, left - low)
+        exponent = steepness * widths
+        average = np.divide(
+            -np.expm1(-exponent), exponent, out=np.ones_like(exponent), where=exponent > 0
+        )
+        shape = np.exp(-steepness * distance) * widths * average / sigma
+        with np.errstate(all="ignore"):
+            free = shape @ target / np.sum(shape**2, axis=1) * size
+            # From the centre to the end; a bound of zero stays zero.
+            factor = np.exp(np.abs(k) * (high - low) / 2)
+            lower, upper = (
+                np.zeros_like(k) if limit == 0 else limit * factor for limit in amplitude_limits
+            )
+            amplitude = np.clip(free, lower, upper)
+            cost = np.sum((amplitude[:, None] / size * shape - target) ** 2, axis=1)
+        return shape, amplitude, free, np.where(np.isfinite(cost), cost, np.inf)
+
+    def cost_of(k: float) -> float:
+        return float(curves(np.array([k]))[3][0])
+
+    # At the largest slope, the neighbours of the first or last bin are empty within
+    # rounding errors; at the smallest one, the curve is flat.
+    steepest = 36 / float(np.min(widths))
+    flattest = 1e-3 / (high - low)
+    steps = int(20 * np.log10(steepest / flattest)) + 2
+    slopes = np.geomspace(flattest, steepest, steps)
+    slopes = np.concatenate((-slopes[::-1], [0.0], slopes))
+    slopes = np.unique(np.clip(slopes, *slope_limits))
+    # In blocks, which limit the memory for histograms with very many bins.
+    block = max(1, 1_000_000 // len(values))
+    costs = np.concatenate([curves(slopes[i : i + block])[3] for i in range(0, len(slopes), block)])
+    padded = np.concatenate(([np.inf], costs, [np.inf]))
+    minima = np.flatnonzero((costs <= padded[:-2]) & (costs <= padded[2:]) & np.isfinite(costs))
+    if not minima.size:
+        return None
+    # Slope and cost of each local minimum.
+    candidates: list[tuple[float, float]] = []
+    for index in minima:
+        k, cost = float(slopes[index]), float(costs[index])
+        neighbours = np.array([max(index - 1, 0), min(index + 1, len(slopes) - 1)])
+        # Steep curves that only fill one bin have equal costs and need no refinement.
+        if np.max(costs[neighbours]) > cost * (1 + 1e-9):
+            refined = minimize_scalar(
+                cost_of,
+                bounds=slopes[neighbours].tolist(),
+                method="bounded",
+                options={"xatol": 1e-9 * abs(k)},
+            )
+            if refined.fun < cost:
+                k, cost = float(refined.x), float(refined.fun)
+        candidates.append((k, cost))
+    candidates.sort(key=lambda candidate: candidate[1])
+
+    def residuals(k: float) -> tuple[np.ndarray, np.ndarray]:
+        """Return the squared residuals, and the share of each bin in the curve."""
+        shape, amplitude, _, _ = (result[0] for result in curves(np.array([k])))
+        weight = (shape / np.max(shape)) ** 2
+        return (amplitude / size * shape - target) ** 2, weight / np.sum(weight)
+
+    k, cost = candidates[0]
+    squares, share = residuals(k)
+    peak = int(np.argmax(share))
+    others = np.arange(len(values)) != peak
+    other_is_better = False
+    if share[peak] > 0.9:
+        # The curve only describes one bin, for example overflow values in the last bin
+        # or a default value. Prefer a wider curve if the data do not distinguish the two
+        # (within two standard deviations), as with few entries, or if it describes most
+        # of the other bins' contents, unless they only hold a few outliers. If the data
+        # allow any steeper slope as well, a small improvement in the other bins is enough.
+        any_slope = cost_of(steepest if k > 0 else -steepest) <= cost * (1 + 0.1 / len(values))
+        needed = 1.0 if any_slope else 0.5
+        similar = cost * (1 + 4 / max(len(values) - 2, 1))
+        others_matter = np.sum(np.abs(values[others])) > 0.2 * abs(values[peak])
+        for other_k, other_cost in candidates[1:]:
+            other_squares, other_share = residuals(other_k)
+            describes_others = np.sum(other_squares[others]) < needed * np.sum(squares[others])
+            if np.max(other_share) <= 0.9 and (
+                other_cost <= similar or (others_matter and describes_others)
+            ):
+                other_is_better = other_cost > similar
+                k, cost = other_k, other_cost
+                break
+    _, share = residuals(k)
+    shape, amplitude, free, _ = (result[0] for result in curves(np.array([k])))
+    if amplitude == 0:
+        return None
+    end = high if k > 0 else low
+    width = float(widths[np.argmax(share)])
+    position = float(np.average((left + right) / 2, weights=(shape / np.max(shape)) ** 2))
+    limit = -steepest if k < 0 else steepest
+    return _ExponentialScan(
+        k=k,
+        position=position,
+        amplitude=float(amplitude * np.exp(k * (position - end))),
+        limited=bool(amplitude != free),
+        single_bin=bool(np.max(share) > 0.9),
+        steep=abs(k) * width > 1,
+        determined=abs(k) * width < 18
+        or not slope_limits[0] <= limit <= slope_limits[1]
+        or cost_of(limit) > cost * (1 + 1e-9) + 1e-24,
+        other_is_better=other_is_better,
+    )
+
+
 def _custom_shape_guesses(
     roles: dict[str, str],
     limits: dict[str, tuple[float, float]],
@@ -552,6 +705,8 @@ def fit_histogram_1d(
     # select the same bins must give the same parameters, and a typed range beyond
     # the histogram must not move the reference point far from the data (#192).
     x0 = float((fit_left[0] + fit_right[-1]) / 2)
+    # Position at which predict() takes the amplitude of an exponential.
+    amplitude_x = x0
     sigma = np.sqrt(bin_variances[indices])
     predict: Callable[[dict[str, float]], np.ndarray]
     if expression is not None:
@@ -560,7 +715,7 @@ def fit_histogram_1d(
 
         def predict(parameters: dict[str, float]) -> np.ndarray:
             return _exponential_bin_integrals(
-                fit_left, fit_right, parameters["A"], parameters["k"], x0
+                fit_left, fit_right, parameters["A"], parameters["k"], amplitude_x
             )
 
     else:
@@ -777,10 +932,88 @@ def fit_histogram_1d(
         if np.all(np.isfinite(attempt.values)):
             attempts.append(attempt)
 
-    # The starts share the step limit of a single fit.
     max_steps = 3000
-    for start, natural_scales in starts:
-        run(start, natural_scales, max_steps // len(starts))
+    # Factor from the solved amplitude of an exponential to A at the centre, and the
+    # derivative of A with respect to k in units of that factor.
+    to_centre: tuple[float, float] | None = None
+    scan = None
+    one_bin_message = (
+        "The slope cannot be determined, because the best curve only describes one bin. Exclude "
+        "a spike at the edge with a shorter fit range, use other bins, or set a lower and an "
+        "upper bound of k."
+    )
+    slope_bounded = config.model == "Exponential" and bool(
+        np.isfinite(lower_bounds[1]) and np.isfinite(upper_bounds[1])
+    )
+    if config.model == "Exponential":
+        # At the centre of a long range, the curve can be many orders of magnitude below
+        # the data. A is then too small to be resolved, and the fit stopped at a wrong
+        # slope (#266). The scan finds the best curve for any initial values.
+        scan = _scan_exponential(
+            fit_left,
+            fit_right,
+            selected_values,
+            sigma,
+            amplitude_limits=(lower_bounds[0], upper_bounds[0]),
+            slope_limits=(lower_bounds[1], upper_bounds[1]),
+        )
+    if scan is not None:
+        shift = x0 - scan.position
+        too_long = abs(scan.k * shift) > 700 or (
+            abs(scan.amplitude) * np.exp(scan.k * shift) < np.finfo(float).tiny
+        )
+        if (not scan.determined or (too_long and scan.single_bin)) and not slope_bounded:
+            return failed(
+                one_bin_message,
+                bins_used=len(indices),
+                bins_excluded=excluded,
+            )
+        if too_long:
+            return failed(
+                "The fit range is too long compared with the decay length to calculate A at "
+                "its centre. Use a shorter range.",
+                bins_used=len(indices),
+                bins_excluded=excluded,
+            )
+        amplitude = scan.amplitude
+        if scan.limited:
+            # The bound of A must hold during the fit, so solve for A at the centre.
+            amplitude *= float(np.exp(scan.k * shift))
+        else:
+            # Solve for the amplitude where the curve is large, and convert it.
+            amplitude_x = scan.position
+            low_array = np.array([0.0 if amplitude > 0 else -np.inf, lower_bounds[1]])
+            high_array = np.array([np.inf if amplitude > 0 else 0.0, upper_bounds[1]])
+        slope_scale = max(1 / (0.5 * (fitted_range[1] - fitted_range[0])), abs(scan.k))
+        run(
+            np.array([amplitude, scan.k]).clip(
+                np.nextafter(low_array, np.inf), np.nextafter(high_array, -np.inf)
+            ),
+            np.array([abs(amplitude), slope_scale]),
+            max_steps,
+        )
+        if attempts and not scan.limited:
+            to_centre = float(np.exp(attempts[0].values[1] * shift)), attempts[0].values[0] * shift
+            at_centre = attempts[0].values[0] * to_centre[0]
+            bounded_amplitude = float(np.clip(at_centre, lower_bounds[0], upper_bounds[0]))
+            if abs(at_centre - bounded_amplitude) > 1e-9 * abs(at_centre):
+                # The fit moved past a bound of A, so repeat it at the centre from this bound.
+                attempts.clear()
+                to_centre = None
+                amplitude_x = x0
+                low_array = np.asarray(lower_bounds, dtype=float)
+                high_array = np.asarray(upper_bounds, dtype=float)
+                run(
+                    np.array([bounded_amplitude, scan.k]).clip(
+                        np.nextafter(low_array, np.inf), np.nextafter(high_array, -np.inf)
+                    ),
+                    np.array([abs(bounded_amplitude) or abs(at_centre), slope_scale]),
+                    max_steps,
+                )
+    else:
+        # The starts share the step limit of a single fit.
+        for start, natural_scales in starts:
+            run(start, natural_scales, max_steps // len(starts))
     unfinished = _best_attempt(attempts, converged=False)
     best = _best_attempt(attempts, converged=True)
     if unfinished is not None and len(starts) > 1 and _is_better(unfinished, best):
@@ -802,6 +1035,10 @@ def fit_histogram_1d(
     solution, scales, residual_scale = best.solution, best.scales, best.residual_scale
 
     parameters = dict(zip(names, best.values.tolist(), strict=True))
+    if to_centre is not None:
+        parameters["A"] = float(
+            np.clip(parameters["A"] * to_centre[0], lower_bounds[0], upper_bounds[0])
+        )
     statistic = best.statistic
     if not np.isfinite(statistic) or float(np.sum(solution.fun**2)) > 1e150:
         return failed(
@@ -837,8 +1074,14 @@ def fit_histogram_1d(
             diagonal = (
                 np.sum((vt / singular_values[:, None]) ** 2, axis=0) / physical_norms**2 * scale
             )
+            if to_centre is not None:
+                roots = vt / singular_values[:, None] / physical_norms
+                diagonal[0] = np.sum((roots[:, 0] + to_centre[1] * roots[:, 1]) ** 2) * scale
             if np.all(np.isfinite(diagonal)) and np.all(diagonal >= 0):
-                uncertainties = dict(zip(parameters, np.sqrt(diagonal).tolist(), strict=True))
+                errors = np.sqrt(diagonal)
+                if to_centre is not None:
+                    errors[0] *= to_centre[0]
+                uncertainties = dict(zip(parameters, errors.tolist(), strict=True))
             else:
                 notes.append("Covariance is singular; uncertainties are unavailable.")
         else:
@@ -846,6 +1089,22 @@ def fit_histogram_1d(
     except np.linalg.LinAlgError:
         notes.append("Covariance is singular; uncertainties are unavailable.")
 
+    if scan is not None:
+        slope_error = uncertainties["k"]
+        # A flat curve can also have most of its weight in one bin, if that bin is wide.
+        if (
+            scan.single_bin
+            and scan.steep
+            and not slope_bounded
+            and slope_error is not None
+            and slope_error > abs(parameters["k"])
+        ):
+            return failed(one_bin_message, bins_used=len(indices), bins_excluded=excluded)
+        if scan.other_is_better:
+            notes.append(
+                "Another curve fits better, but mainly describes one bin. To get it, set a "
+                "lower and an upper bound of k."
+            )
     if count_errors:
         notes.append(
             "The histogram stores no Sumw2, so ROOT's default bin errors √N of the bin "
@@ -859,10 +1118,11 @@ def fit_histogram_1d(
         )
         notes.append(f"{excluded} bin(s) excluded because {reason}.")
     if config.use_variances and statistic > 10 * ndof:
+        change = "Other initial values" if scan is None else "Bounds of k"
         notes.append(
             f"The chi-squared per degree of freedom is {statistic / ndof:.3g}, so the curve does "
-            "not describe the data within the errors. Other initial values, another fit range or "
-            "another model may help."
+            f"not describe the data within the errors. {change}, another fit range or another "
+            "model may help."
         )
     return FitResult(
         config.model,
