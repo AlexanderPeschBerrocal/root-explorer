@@ -618,7 +618,9 @@ def fit_controls(
     if model == "Custom expression" or st.checkbox(
         "Override initial parameters and bounds", key=f"{prefix}_fit_override"
     ):
-        st.caption("Leave fields blank for generic initial values and default bounds.")
+        st.caption(
+            "Leave fields blank for initial values estimated from the histogram and default bounds."
+        )
         for name in names:
             cols = st.columns(4)
             cols[0].markdown(f"**{name}**")

@@ -102,6 +102,70 @@ def discover_fit_parameters(expression: str) -> tuple[str, ...]:
     return _parsed_expression(expression)[1]
 
 
+def _polynomial_degree(node: ast.AST, names: set[str]) -> int:
+    """Return the degree in ``names``: 0, 1 (linear) or 2 for anything else."""
+    if isinstance(node, ast.Expression):
+        return _polynomial_degree(node.body, names)
+    if isinstance(node, ast.Name):
+        return int(node.id in names)
+    if isinstance(node, ast.UnaryOp):
+        return _polynomial_degree(node.operand, names)
+    if isinstance(node, ast.Call):
+        return 2 * min(_polynomial_degree(node.args[0], names), 1)
+    if isinstance(node, ast.BinOp):
+        left = _polynomial_degree(node.left, names)
+        right = _polynomial_degree(node.right, names)
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            return max(left, right)
+        if isinstance(node.op, ast.Mult):
+            return min(left + right, 2)
+        if isinstance(node.op, ast.Div) and right == 0:
+            return left
+        return 2 * min(left + right, 1)
+    return 0
+
+
+def expression_parameter_roles(expression: str) -> dict[str, str]:
+    """Describe how each parameter enters, to choose its initial value from the data.
+
+    ``linear`` parameters scale or shift the model and can be calculated once the
+    others are known. The others are named by their relation to ``x``: ``position``
+    (``x - p``), ``width`` (``x / p`` or added to a power of ``x``), ``rate``
+    (``x * p``) or ``other``.
+    """
+    tree, names = _parsed_expression(expression)
+    linear: set[str] = set()
+    for name in names:
+        if _polynomial_degree(tree, linear | {name}) <= 1:
+            linear.add(name)
+    roles = dict.fromkeys(names, "other")
+    roles.update(dict.fromkeys(linear, "linear"))
+
+    def visit(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):  # The innermost relation decides.
+            visit(child)
+        if not isinstance(node, ast.BinOp):
+            return
+        for side, other in ((node.left, node.right), (node.right, node.left)):
+            degree = _polynomial_degree(side, {"x"})
+            if degree == 0:
+                continue
+            if isinstance(node.op, (ast.Add, ast.Sub)):
+                role = "position" if degree == 1 else "width"
+            elif isinstance(node.op, ast.Mult):
+                role = "rate"
+            elif isinstance(node.op, ast.Div) and side is node.left:
+                role = "width"
+            else:
+                continue
+            for item in ast.walk(other):
+                if isinstance(item, ast.Name) and roles.get(item.id) == "other":
+                    roles[item.id] = role
+
+    visit(tree)
+    return roles
+
+
 def _evaluate_expression_node(
     node: ast.AST, x: np.ndarray, parameters: dict[str, float]
 ) -> np.ndarray | float:
