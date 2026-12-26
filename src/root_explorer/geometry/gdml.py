@@ -51,7 +51,9 @@ ANGLE_UNITS = {
     "milliradian": 1e-3,
 }
 
-EXTERNAL_ENTITY = re.compile(r"<!ENTITY\s+%?\s*[^\s>]+\s+(?:SYSTEM|PUBLIC)\b")
+# Each part starts with a character that the part before cannot contain. Otherwise, the
+# search time grows with the square of the file size for crafted files.
+EXTERNAL_ENTITY = re.compile(r"<!ENTITY\s+(?:%\s+)?[^\s>%][^\s>]*\s+(?:SYSTEM|PUBLIC)\b")
 
 # Daughter constructs that are not expanded.
 UNSUPPORTED_DAUGHTERS = {"replicavol", "paramvol", "divisionvol", "file"}
@@ -500,9 +502,9 @@ class SceneBuilder:
             # <!ENTITY name SYSTEM "part.xml"> fail with an "undefined entity" error.
             text = self.gdml_path.read_text(encoding="utf-8", errors="replace")
             # Ignore commented-out declarations.
-            if "undefined entity" in str(exc) and EXTERNAL_ENTITY.search(
-                re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
-            ):
+            before, *comments = text.split("<!--")
+            uncommented = before + "".join(part.partition("-->")[2] for part in comments)
+            if "undefined entity" in str(exc) and EXTERNAL_ENTITY.search(uncommented):
                 raise ValueError(
                     "GDML files that include other files via XML entities "
                     '(<!ENTITY ... SYSTEM "...">) are not supported; merge the included '

@@ -64,6 +64,7 @@ lists all open bugs.
 | --- | --- | --- |
 | GDML uses expressions, unsupported solids or placement constructs | Geometry may be simplified or omitted; parser warnings identify supported checks but do not establish complete fidelity | Check the [GDML support table](user-guide/geometry.md#supported-gdml-subset) and compare with a trusted viewer. [#116](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/116) |
 | A stored histogram has text bin labels, for example a cutflow | Numeric ticks replace the labels, and fits against the bin number are still offered; a histogram with labels on only some bins may fail to open | Read the labels in ROOT or uproot, and do not fit such histograms. [#167](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/167) |
+| A fit parameter stops at one of its bounds, for example the tail exponent of a Crystal Ball fit to data without a tail | No note is shown, and the uncertainties may not be meaningful | Compare the fitted values with the bounds, or use a simpler model. [#259](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/259) |
 
 ## Local and hosted constraints
 
