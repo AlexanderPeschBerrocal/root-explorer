@@ -1316,3 +1316,21 @@ def test_every_listed_cycle_can_be_opened(tmp_path) -> None:
         assert [text.strip(" ↳") for text in table["object"]] == ["folder", "h;1", "h;2", "other"]
         contents = root_histograms.read_histogram(str(path), name).histogram.values()
         assert contents.sum() == entries
+
+
+def test_object_labels_only_change_together_with_the_selector(tmp_path) -> None:
+    path = tmp_path / "mixed.root"
+    with uproot.recreate(path) as file:
+        file["aa"] = np.histogram(np.zeros(1), bins=3, range=(-1, 2))
+        file["mixed"] = "a text, which cannot be opened"
+        file["mixed"] = np.histogram(np.zeros(2), bins=3, range=(-1, 2))
+    at = _load_root_file(make_app_test(), path)
+    # A browser would lose the selection if the labels of the same selector changed.
+    seen = {}
+    for all_cycles in (False, True):
+        at.toggle(key="root_object_show_all_cycles").set_value(all_cycles).run()
+        for query in ("", "mixed", "TH1D"):
+            at.text_input(key="root_object_filter").input(query).run()
+            box = next(item for item in at.selectbox if item.label == "Object to inspect")
+            assert seen.setdefault(box.key, box.options) == box.options
+            assert box.options[-1] == "mixed (TH1D)"

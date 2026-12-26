@@ -148,15 +148,8 @@ def render_root_objects_browser(
                     )
                 ).casefold()
             )
-        # Name the cycle of objects that are listed with several cycles. The compact
-        # table and the selector below have no column for it.
+        # The compact table has no column for the cycle, so name it if there are several.
         cycles = Counter(info.path for info in objects)
-        labels = {
-            info.qualified_path: (
-                f"{info.qualified_path if cycles[info.path] > 1 else info.path} ({info.classname})"
-            )
-            for info in objects
-        }
         dataframe = pd.DataFrame(
             [
                 {
@@ -205,6 +198,16 @@ def render_root_objects_browser(
             selected_info = None
         elif selected_info is None and candidates:
             candidate_paths = [info.qualified_path for info in candidates]
+            # The labels may only depend on the candidates, as the key does. A browser
+            # sends the label, so another label for the same key would lose the selection.
+            offered = Counter(info.path for info in candidates)
+            labels = {
+                info.qualified_path: (
+                    f"{info.qualified_path if offered[info.path] > 1 else info.path} "
+                    f"({info.classname})"
+                )
+                for info in candidates
+            }
             # Opening an object switches to the compact layout. The selector must not
             # depend on the layout, and it starts at an opened object, so it keeps
             # naming the object on display.
