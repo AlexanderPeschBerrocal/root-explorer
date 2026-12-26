@@ -22,7 +22,8 @@ time grows with the number of files and branches: about 0.6 s per file was measu
 for a tree with 2,300 branches on a local disk, and trees with fewer branches are
 faster. The result is cached until a file changes. After that, only the files that
 the read range covers are opened, once for each branch that is read. Joining the
-values of several files briefly needs about twice the memory of the values read.
+values of several files briefly needs two to four times the memory of the values
+read; the most for collections with few objects per event.
 
 ## Caching and changed files
 

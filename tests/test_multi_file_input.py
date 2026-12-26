@@ -725,21 +725,35 @@ def test_read_range_note_counts_the_covered_files(tree_directory, start, stop, c
     assert f"The read range covers {covered} of 3 files." in _texts(at.caption)
 
 
-@pytest.mark.parametrize("name", ["part_0.root", "part_1.root"])
-def test_app_survives_a_file_that_vanishes_during_a_run(tree_directory, monkeypatch, name) -> None:
+def _delete_after_reading_the_fields(monkeypatch, file: Path) -> None:
     from root_explorer.app import input as app_input
 
     read_info = app_input.get_field_info
 
     def vanishing(paths, container):
         info = read_info(paths, container)
-        (tree_directory / name).unlink(missing_ok=True)
+        file.unlink(missing_ok=True)
         return info
 
     monkeypatch.setattr(app_input, "get_field_info", vanishing)
+
+
+@pytest.mark.parametrize("name", ["part_0.root", "part_1.root"])
+def test_app_survives_a_file_that_vanishes_during_a_run(tree_directory, monkeypatch, name) -> None:
+    _delete_after_reading_the_fields(monkeypatch, tree_directory / name)
     at = _app(tree_directory)
     assert not at.exception
-    assert name in _texts(at.error)
+    assert name in _texts(at.sidebar.error)
+    # The object browser shows the first file.
+    message = f"Source is not available: `{tree_directory / name}`"
+    assert (message in _texts(at.main.error)) == (name == "part_0.root")
+
+
+def test_app_survives_a_single_file_that_vanishes_during_a_run(root_path, monkeypatch) -> None:
+    _delete_after_reading_the_fields(monkeypatch, root_path)
+    at = _app(root_path)
+    assert not at.exception
+    assert f"Source is not available: `{root_path}`" in _texts(at.main.error)
 
 
 def test_a_single_match_behaves_like_the_file(root_path) -> None:
