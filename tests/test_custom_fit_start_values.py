@@ -244,6 +244,37 @@ def test_entered_initial_values_are_used() -> None:
         assert result.parameters["mu"] == pytest.approx(position, abs=2)
 
 
+def test_a_single_entered_initial_value_is_used() -> None:
+    # Without it, the fit describes the higher peak.
+    centers = np.linspace(0.5, 99.5, 100)
+    histogram = _histogram([], 100, 0, 100)
+    histogram.view().value = sum(
+        height * np.exp(-0.5 * ((centers - mean) / 3) ** 2)
+        for mean, height in ((25, 1000), (75, 900))
+    )
+    histogram.view().variance = np.maximum(histogram.values(), 1)
+    for initial_values, position in ((None, 25), ({"mu": 76.0}, 75)):
+        result = _fit(histogram, initial_values=initial_values, use_variances=True)
+        assert result.success, result.message
+        assert result.parameters["mu"] == pytest.approx(position, abs=1)
+
+
+def test_an_undefined_model_suggests_initial_values() -> None:
+    # The end point m must be above all bins, which no start fulfils.
+    centers = np.linspace(1, 95, 48)
+    histogram = _histogram([], 48, 0, 96)
+    histogram.view().value = 20 * centers * np.sqrt(1 - (centers / 100) ** 2)
+    histogram.view().variance = 1.0
+    expression = "A * x * sqrt(1 - (x / m)**2)"
+    result = _fit(histogram, expression)
+    assert not result.success
+    assert result.message.startswith("Model is undefined")
+    assert "Try setting initial values" in result.message
+    result = _fit(histogram, expression, initial_values={"m": 105.0})
+    assert result.success, result.message
+    assert abs(result.parameters["m"]) == pytest.approx(100, abs=1)
+
+
 def test_a_fit_that_does_not_converge_suggests_initial_values(monkeypatch) -> None:
     from root_explorer.analysis import fitting
 
@@ -258,6 +289,10 @@ def test_a_fit_that_does_not_converge_suggests_initial_values(monkeypatch) -> No
     assert not result.success
     assert result.message.startswith("Fit did not converge: ")
     assert "Try setting initial values" in result.message
+    entered = {"A": 900.0, "mu": 0.5, "sigma": 2.0, "c": 5.0}
+    result = _fit(histogram, initial_values=entered)
+    assert not result.success
+    assert result.message.endswith("Try other initial values or bounds.")
     built_in = fit_histogram_1d(histogram, FitConfig("Gaussian"))
     assert not built_in.success
     assert "Try setting" not in built_in.message

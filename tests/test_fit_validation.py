@@ -110,7 +110,8 @@ def test_model_undefined_over_the_selected_bins_is_reported() -> None:
         _histogram(edges, np.ones(8)), FitConfig("Custom expression", expression="a * log(x)")
     )
     assert not result.success
-    assert result.message == "Model is undefined or numerically unstable over the selected bins."
+    undefined = "Model is undefined or numerically unstable over the selected bins."
+    assert result.message.startswith(f"{undefined} Try setting initial values")
     assert result.bins_used == 8
 
 

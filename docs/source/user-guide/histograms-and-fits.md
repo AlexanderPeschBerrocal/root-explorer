@@ -245,8 +245,10 @@ result that describes the bins best. The estimates depend on how a parameter ent
 the expression: in the example, `mu` is a position on the x axis and `sigma` a width,
 while `A` and `c` are calculated from the bin contents. If you enter bounds for a
 position, the fit starts at the highest peak between them. Initial values that you
-enter are always used. Supply initial values and bounds if the fit does not converge or
-does not follow the data, for example for oscillating expressions.
+enter are always used, but the fit can still move away from them, for example to
+another peak that the curve describes better; bounds prevent this. Supply initial
+values and bounds if the fit does not converge or does not follow the data, for example
+for oscillating expressions.
 
 Expressions are validated against a restricted syntax tree before evaluation.
 An expression may contain at most 512 characters, 12 fit parameters, 128 syntax

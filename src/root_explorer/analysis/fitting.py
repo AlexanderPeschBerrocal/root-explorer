@@ -788,20 +788,24 @@ def fit_histogram_1d(
         run(unfinished.values, unfinished.natural_scales, max_steps - max_steps // len(starts))
         unfinished = _best_attempt(attempts, converged=False)
         best = _best_attempt(attempts, converged=True)
+    if expression is None:
+        hint = ""
+    elif set(names) - set(initial_values):
+        hint = (
+            " Try setting initial values: without them, the fit starts from estimates based "
+            "on the histogram and from 1 for every parameter."
+        )
+    else:
+        hint = " Try other initial values or bounds."
     if best is None:
-        if expression is not None:
-            failure += (
-                " Try setting initial values: without them, the fit starts from estimates based "
-                "on the histogram and from 1 for every parameter."
-            )
-        return failed(failure, bins_used=len(indices), bins_excluded=excluded)
+        return failed(failure + hint, bins_used=len(indices), bins_excluded=excluded)
     solution, scales, residual_scale = best.solution, best.scales, best.residual_scale
 
     parameters = dict(zip(names, best.values.tolist(), strict=True))
     statistic = best.statistic
     if not np.isfinite(statistic) or float(np.sum(solution.fun**2)) > 1e150:
         return failed(
-            "Model is undefined or numerically unstable over the selected bins.",
+            "Model is undefined or numerically unstable over the selected bins." + hint,
             bins_used=len(indices),
             bins_excluded=excluded,
         )
