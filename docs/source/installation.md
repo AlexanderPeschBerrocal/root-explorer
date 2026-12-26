@@ -82,7 +82,19 @@ rejected with an error. To open several files as one dataset, pass their directo
 or a pattern in quotes, for example `root-explorer 'data/*.root'`. Without quotes,
 the shell replaces the pattern with the individual files.
 
-`python -m root_explorer` is equivalent. Further options are passed to Streamlit, using either `--server.maxUploadSize=200` or `--server.maxUploadSize 200`, before or after the ROOT filename; run `root-explorer --help` for an overview. Boolean Streamlit settings also require a value, for example `--server.headless true`. The command applies the project's Streamlit defaults, such as the 4096 MiB upload limit, independently of the current directory. It listens only on `127.0.0.1`, so the app is reachable from your own computer only; to share it on a trusted network, pass `--server.address 0.0.0.0` (see the network note above). Starting the app with `streamlit run streamlit_app.py` from the repository root continues to work.
+`python -m root_explorer` is equivalent. Further options are passed to Streamlit, using either `--server.maxUploadSize=200` or `--server.maxUploadSize 200`, before or after the ROOT filename; run `root-explorer --help` for an overview. Boolean Streamlit settings also require a value, for example `--server.headless true`.
+
+The launcher passes the project's Streamlit defaults as command-line options independently of the current directory:
+
+- `--server.address=127.0.0.1`
+- `--server.maxUploadSize=4096`
+- `--browser.gatherUsageStats=false`
+- `--client.toolbarMode=minimal`
+- `--client.showErrorDetails=type`
+
+Because Streamlit gives command-line options priority over `config.toml` and environment variables, values set for these five settings in `.streamlit/config.toml` (global or project-level) or via `STREAMLIT_*` environment variables are ignored when starting with `root-explorer`. Override them on the command line instead—for example, `root-explorer --server.maxUploadSize=200` or `root-explorer --server.address=0.0.0.0` (options given to `root-explorer` are appended after the defaults).
+
+It listens only on `127.0.0.1` by default, so the app is reachable from your own computer only; to share it on a trusted network, pass `--server.address 0.0.0.0` (see the network note above). Starting the app with `streamlit run streamlit_app.py` from the repository root continues to work and respects `.streamlit/config.toml` and environment variables as usual.
 
 `http://` and `https://` sources work with the default installation and the
 Docker image. The server must support HTTP range requests (status 206), as
