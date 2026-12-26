@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -31,7 +32,7 @@ from ..analysis.statistics import (
 )
 from ..analysis.variables import VariableEvaluator, variable_evaluator
 from ..config import DEFAULT_MAX_POINTS
-from .pipeline import STATIC_PLOT_TYPES, StaticPlotSpec
+from .pipeline import STATIC_PLOT_TYPES, StaticPlotSpec, plot_precision_warnings
 from .plots import (
     apply_log_histogram_y_axis,
     apply_log_x_axis,
@@ -79,10 +80,23 @@ class StaticPlotExportPlan:
     log_y: bool
     log_z: bool
     log_color: bool
+    has_precision_warnings: bool
 
 
-# The helpers below are vendored into exported scripts, which print the numbers the
-# application shows next to the plot. Output stays ASCII for any terminal encoding.
+# The helpers below are vendored into exported scripts, which print the results of the
+# enabled features. Not everything that the application shows is printed, for example
+# not the summary tables and the correlations of a scatter plot.
+
+
+def allow_any_output_encoding() -> None:
+    """Print characters that the output encoding lacks, such as √, as escapes.
+
+    Without this, redirected output on Windows would end the script with an error.
+    """
+
+    reconfigure = getattr(sys.stdout, "reconfigure", None)  # Missing in notebooks.
+    if reconfigure is not None:
+        reconfigure(errors="backslashreplace")
 
 
 def print_result_section(title: str, lines: list[str]) -> None:
@@ -262,7 +276,12 @@ def build_static_plot_export_plan(spec: StaticPlotSpec) -> StaticPlotExportPlan:
         select_plot_values,
         require_values,
         finish_static_axes,
+        allow_any_output_encoding,
     ]
+    # The check reads the branches again, so only plots that it concerns repeat it.
+    has_precision_warnings = bool(plot_precision_warnings(spec))
+    if has_precision_warnings:
+        roots.append(plot_precision_warnings)
     if y_evaluator is not None:
         roots.extend([validate_variable_event_shapes, y_evaluator])
     if has_weights:
@@ -345,6 +364,7 @@ def build_static_plot_export_plan(spec: StaticPlotSpec) -> StaticPlotExportPlan:
         log_y=log_y,
         log_z=log_z,
         log_color=log_color,
+        has_precision_warnings=has_precision_warnings,
     )
 
 
@@ -469,6 +489,7 @@ def _main_lines(plan: StaticPlotExportPlan) -> list[str]:
     spec = plan.spec
     x_evaluator = plan.x_evaluator.__name__
     lines = [
+        "allow_any_output_encoding()",
         "_validate_export_configuration()",
         (
             f"x, default_x_label = {x_evaluator}(PLOT.x_spec, PLOT.root_path, PLOT.tree_name, "
@@ -480,7 +501,7 @@ def _main_lines(plan: StaticPlotExportPlan) -> list[str]:
 
     if plan.y_evaluator is not None:
         y_evaluator = plan.y_evaluator.__name__
-        lines[1:1] = [
+        lines[2:2] = [
             "validate_variable_event_shapes(",
             "    [PLOT.x_spec, PLOT.y_spec], PLOT.root_path, PLOT.tree_name, PLOT.entry_start,",
             "    PLOT.entry_stop, PLOT.event_index, context=(",
@@ -678,7 +699,8 @@ def _main_lines(plan: StaticPlotExportPlan) -> list[str]:
             ]
         )
 
-    lines.extend(["figure, axes = create_static_figure(PLOT.style)", "warnings = []"])
+    warnings = "plot_precision_warnings(PLOT)" if plan.has_precision_warnings else "[]"
+    lines.extend(["figure, axes = create_static_figure(PLOT.style)", f"warnings = {warnings}"])
     if spec.plot_type == "1D histogram":
         lines.extend(
             [
