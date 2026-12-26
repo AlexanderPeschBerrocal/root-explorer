@@ -119,9 +119,10 @@ The stored-object viewers offer the following controls:
   drawn on that axis.
 
 A histogram or profile can be saved before ROOT has filled its buffered entries into
-bins, for example if its axis range is chosen automatically. These entries are missing
-from its bins in the file, so ROOT Explorer refuses it with a message; call
-`BufferEmpty()` on the object in ROOT and write it again.
+bins. This happens if it is written directly after filling and ROOT chooses its axis
+range, for example with `tree.Draw("x>>h")` or `Histo1D("x")` of an `RDataFrame`.
+These entries are missing from its bins in the file, so ROOT Explorer refuses it with
+a message; call `BufferEmpty()` on the object in ROOT and write it again.
 
 **Make plot** (shortcut **P**) applies the changed settings. Axis limits, colour
 limits, logarithmic scales, labels and fit settings belong to the opened object, so

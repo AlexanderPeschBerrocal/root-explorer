@@ -464,8 +464,12 @@ def _buffered(first, *, automatic_range=False, classname="TH1D", contents=None):
     else:
         arguments["fSumw2"] = None
         build = to_TH1x
-    buffer = np.concatenate(([first], np.ones(200))).astype(">f8")  # As in the file.
-    return build(**arguments, **dict.fromkeys(moments, 0.0), fBuffer=buffer, fBufferSize=201)
+    # Each entry has a weight and its coordinates; big-endian as in the file.
+    values_per_entry = {"TH1D": 2, "TH2D": 3, "TProfile": 3, "TProfile2D": 4}[classname]
+    buffer = np.concatenate(([first], np.ones(100 * values_per_entry))).astype(">f8")
+    return build(
+        **arguments, **dict.fromkeys(moments, 0.0), fBuffer=buffer, fBufferSize=len(buffer)
+    )
 
 
 @pytest.mark.parametrize("automatic_range", [False, True])
@@ -490,7 +494,8 @@ def test_unbinned_entries_are_refused_if_other_entries_are_in_the_bins(tmp_path)
 
 @pytest.mark.parametrize("first", [0.0, -100.0])
 def test_a_buffer_without_unbinned_entries_is_accepted(tmp_path, first):
-    # ROOT keeps the buffer with a negative count after filling its entries into bins.
+    # ROOT can keep the buffer with a count of zero or, if it held all entries, a
+    # negative count after filling its entries into bins.
     path = tmp_path / "buffered.root"
     contents = [10.0, 20.0, 30.0, 40.0]
     with uproot.recreate(path) as root_file:

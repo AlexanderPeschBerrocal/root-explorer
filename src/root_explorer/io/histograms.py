@@ -101,7 +101,7 @@ def _refuse_buffered_entries(obj: Any) -> None:
     ROOT keeps entries in ``fBuffer`` if the axis range is automatic or ``SetBuffer``
     was called. They are missing from the bins of an object written in this state,
     which are usually all empty. ROOT fills them after reading; Uproot does not. The
-    first buffer element is their number, negative once they are in the bins.
+    first buffer element is their number, zero or negative once they are in the bins.
     """
     buffer = obj.member("fBuffer", none_if_missing=True)
     if buffer is None or len(buffer) == 0 or buffer[0] <= 0:
