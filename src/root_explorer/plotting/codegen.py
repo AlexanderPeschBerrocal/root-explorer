@@ -220,7 +220,12 @@ def fit_summary_lines(result: FitResult) -> list[str]:
     width = max((len(name) for name in result.parameters), default=0)
     for name, value in result.parameters.items():
         uncertainty = result.uncertainties.get(name)
-        text = f"{name:<{width}} = {value:.6g}"
+        # Six digits, or more if rounding would matter next to the uncertainty.
+        digits = 6
+        tolerance = 0.01 * uncertainty if uncertainty else float("inf")
+        while digits < 15 and abs(float(f"{value:.{digits}g}") - value) > tolerance:
+            digits += 1
+        text = f"{name:<{width}} = {value:.{digits}g}"
         lines.append(text if uncertainty is None else f"{text} +/- {uncertainty:.6g}")
     statistic = (
         "Chi-squared" if result.objective.startswith("Variance") else "Sum of squared residuals"

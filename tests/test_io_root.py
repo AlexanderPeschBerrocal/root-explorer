@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import awkward as ak
 import numpy as np
 import pytest
 
+from root_explorer.analysis.arrays import histogram_weights_for_values
 from root_explorer.app.results import collection_summary
 from root_explorer.io import root as root_io
+from root_explorer.models import VariableSpec
 
 
 class _FakeBranch:
@@ -434,6 +437,10 @@ NANOAOD_BRANCHES = [
         # One-letter names match whole names only, never parts of others.
         (["event", "time", "Hit_X"], ["x"], "Hit_X"),
         (["run", "energyErr", "time"], ["E"], "run"),
+        # A separate last letter counts as a name.
+        (["maxE", "posX", "posY"], ["y"], "posY"),
+        (["index", "Hit_pos_x"], ["x"], "Hit_pos_x"),
+        (["run", "INDEX", "energy"], ["x"], "run"),
         # Exact names win over members, and longer names still match by containment.
         (["Muon_pt", "pt"], ["pt"], "pt"),
         (["run", "leadingJetPt"], ["pt"], "leadingJetPt"),
@@ -442,3 +449,25 @@ NANOAOD_BRANCHES = [
 )
 def test_default_branch_prefers_member_names(options, preferred, expected) -> None:
     assert options[root_io.choose_default(options, preferred)] == expected
+
+
+# ``w`` has 1 of the 4 entries of its tree (see ``data/generate_short_branch_fixture.py``).
+SHORT_BRANCH_FILE = str(Path(__file__).parent / "data" / "short_branch.root")
+
+
+@pytest.mark.parametrize("entry_stop", [4, None, 99])
+def test_a_branch_shorter_than_its_tree_is_refused(entry_stop) -> None:
+    message = "Could not read branch `w`.*only 1 of 4 entries were found"
+    with pytest.raises(root_io.FieldReadError, match=message):
+        root_io.read_field_uncached(SHORT_BRANCH_FILE, "Events", "w", 0, entry_stop)
+    complete = root_io.read_field_uncached(SHORT_BRANCH_FILE, "Events", "x", 0, entry_stop)
+    assert complete.tolist() == [1, 2, 3, 4]
+    # The entries that exist can still be read.
+    assert root_io.read_field_uncached(SHORT_BRANCH_FILE, "Events", "w", 0, 1).tolist() == [7]
+
+
+def test_one_stored_weight_is_not_used_for_all_events() -> None:
+    with pytest.raises(root_io.FieldReadError, match="only 1 of 4 entries"):
+        histogram_weights_for_values(
+            SHORT_BRANCH_FILE, "Events", "w", VariableSpec("branch", "x"), 4, 0, 4, None
+        )

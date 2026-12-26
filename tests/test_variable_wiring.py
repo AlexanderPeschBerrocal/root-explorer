@@ -126,6 +126,8 @@ def test_derived_variable_controls_fill_the_documented_slots(branches, mode) -> 
     at.text_input(key="root_path").input(str(path)).run()
     at.selectbox(key="x_mode").select(mode).run()
     for suffix, branch in controls.items():
+        if suffix == "longitudinal":
+            suffix = "longitudinal_eta"  # the default coordinate
         at.selectbox(key=f"x_{suffix}").select(branch).run()
     at.button(key="plot_make").click().run()
     assert not at.exception

@@ -371,9 +371,10 @@ def normalise_histogram_1d(
     )
     if not np.isfinite(abs_sum) or abs_sum < 0:
         return invalid("Unit-area normalisation has invalid absolute-weight bookkeeping.")
-    # Histograms and per-event weights are accumulated in different orders.
-    # Permit rounding-level discrepancies, but still reject inconsistent totals.
-    tolerance = 64 * np.finfo(float).eps * max(abs_sum, abs(denominator))
+    # The histogram adds its entries one by one, so its rounding error grows with
+    # their number: up to about 1e-8 (relative) for 1e8 equal weights. Permit that,
+    # but still reject inconsistent totals.
+    tolerance = 1e-6 * max(abs_sum, abs(denominator))
     if abs_sum + tolerance < abs(denominator):
         return invalid("Unit-area normalisation has invalid absolute-weight bookkeeping.")
     ratio = min(1.0, denominator / abs_sum) if abs_sum else 0.0

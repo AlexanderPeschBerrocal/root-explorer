@@ -304,7 +304,8 @@ def variable_selector(
                 ["eta"] if longitudinal_kind == "eta" else ["rapidity", "y"],
             ),
             format_func=format_field,
-            key=f"{prefix}_longitudinal",
+            # One key per coordinate: a shared key would keep the eta branch for y.
+            key=f"{prefix}_longitudinal_{longitudinal_kind}",
         )
         mass = None
         if mode == "energy_massive":

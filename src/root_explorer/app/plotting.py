@@ -227,7 +227,7 @@ def _render_plot_controls(
     x_spec = variable_selector(
         axis_prefix("x"),
         context.fields,
-        ["x", "pt", "eta"] if event_index is not None else ["pt", "energy", "eta", "x"],
+        ["x", "pt", "eta", "px"] if event_index is not None else ["pt", "energy", "eta", "x", "px"],
         item_name=context.data_item_name,
         field_info=context.field_info,
         show_field_details=show_field_details,
@@ -239,7 +239,7 @@ def _render_plot_controls(
         y_spec = variable_selector(
             axis_prefix("y"),
             context.fields,
-            ["y", "eta", "phi"] if event_index is not None else ["eta", "phi", "y"],
+            ["y", "eta", "phi", "py"] if event_index is not None else ["eta", "phi", "y", "py"],
             item_name=context.data_item_name,
             field_info=context.field_info,
             show_field_details=show_field_details,
@@ -250,7 +250,7 @@ def _render_plot_controls(
         z_spec = variable_selector(
             axis_prefix("z"),
             context.fields,
-            ["z", "phi"] if event_index is not None else ["phi", "z"],
+            ["z", "phi", "pz"] if event_index is not None else ["phi", "z", "pz"],
             item_name=context.data_item_name,
             field_info=context.field_info,
             show_field_details=show_field_details,

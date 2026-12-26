@@ -338,3 +338,24 @@ def test_unit_area_tolerates_roundoff_in_absolute_event_weight_sum() -> None:
         1.0,
     )
     assert not normalise_histogram_1d(source, absolute_weight_sum=0.9).valid
+
+
+@pytest.mark.parametrize("weight", [0.1, 0.0123, -0.1])
+@pytest.mark.parametrize("position", ["one bin", "spread"])
+def test_unit_area_accepts_the_rounding_error_of_many_equal_weights(weight, position) -> None:
+    from root_explorer.analysis.histograms import normalise_histogram_1d
+
+    size = 100_000
+    values = np.full(size, 0.5) if position == "one bin" else np.linspace(0, 4, size) % 1
+    weights = np.full(size, weight)
+    source = build_histogram_1d(values, 5, weights=weights, value_range=(0.0, 1.0))
+    result = normalise_histogram_1d(
+        source,
+        absolute_weight_sum=float(np.sum(np.abs(weights))),
+        has_negative_weights=weight < 0,
+    )
+    assert result.valid is (weight > 0)
+    if result.valid:
+        assert np.sum(result.histogram.values()) * 0.2 == pytest.approx(1.0)
+    else:
+        assert "positive in-range yield" in result.error

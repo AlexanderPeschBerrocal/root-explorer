@@ -94,7 +94,11 @@ def fit_model_formula(result: FitResult) -> str | None:
     if result.model == "Exponential":
         if result.reference_x is None:
             return "A * exp(k * (x - x0))"
-        return f"A * exp(k * (x - x0)) with x0 = {result.reference_x:.6g}, the centre of the fitted bins"
+        # Fewer digits would shift the curve: 1000000.5 must not become 1e+06.
+        return (
+            f"A * exp(k * (x - x0)) with x0 = {result.reference_x:.15g}, "
+            "the centre of the fitted bins"
+        )
     return _MODEL_FORMULAS.get(result.model)
 
 

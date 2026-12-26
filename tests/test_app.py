@@ -466,7 +466,47 @@ def test_new_single_particle_variable_controls_are_available(root_path) -> None:
     coordinate = at.selectbox(key="x_longitudinal_kind")
     assert coordinate.options == ["eta (pseudorapidity)", "y (rapidity)"]
     coordinate.select("y (rapidity)").run()
-    assert at.selectbox(key="x_longitudinal").label == "x: y"
+    assert at.selectbox(key="x_longitudinal_y").label == "x: y"
+
+
+@pytest.mark.parametrize("mode", ["Energy (massless)", "Energy (with mass)"])
+@pytest.mark.parametrize("prefix", ["x", "event_x"])
+def test_choosing_rapidity_also_changes_the_branch(tmp_path, mode, prefix) -> None:
+    path = tmp_path / "kinematics.root"
+    with uproot.recreate(path) as file:
+        file.mktree("Events", dict.fromkeys(("pt", "eta", "rapidity", "mass"), np.float64))
+        file["Events"].extend({name: np.ones(2) for name in ("pt", "eta", "rapidity", "mass")})
+    at = _load_root_file(make_app_test(), path)
+
+    at.selectbox(key=f"{prefix}_mode").select(mode).run()
+    assert at.selectbox(key=f"{prefix}_longitudinal_eta").value == "eta"
+    at.selectbox(key=f"{prefix}_longitudinal_kind").select("y (rapidity)").run()
+    assert at.selectbox(key=f"{prefix}_longitudinal_y").value == "rapidity"
+    at.selectbox(key=f"{prefix}_longitudinal_kind").select("eta (pseudorapidity)").run()
+    assert at.selectbox(key=f"{prefix}_longitudinal_eta").value == "eta"
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ("px", "py", "pz"),
+        ("hit_px", "hit_py", "hit_pz"),
+        ("posX", "posY", "posZ"),
+        ("hit_pos_x", "hit_pos_y", "hit_pos_z"),
+        ("x", "y", "z"),
+    ],
+)
+def test_axes_start_with_different_components(tmp_path, names) -> None:
+    path = tmp_path / "vectors.root"
+    fields = ("event", *names)
+    with uproot.recreate(path) as file:
+        file.mktree("Events", dict.fromkeys(fields, np.float64))
+        file["Events"].extend({name: np.ones(2) for name in fields})
+    at = _load_root_file(make_app_test(), path)
+
+    for plot, prefix in (("plot", ""), ("event_plot", "event_")):
+        at.selectbox(key=f"{plot}_type").select("3D scatter interactive").run()
+        assert tuple(at.selectbox(key=f"{prefix}{axis}_branch").value for axis in "xyz") == names
 
 
 def test_field_detail_toggle_applies_badges_to_all_field_selectors(root_path) -> None:
