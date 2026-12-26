@@ -339,8 +339,9 @@ class _ExponentialScan:
     amplitude: float
     # Whether a bound of A at the centre limits the amplitude.
     limited: bool
-    # Whether the curve only describes one bin.
+    # Whether the curve only describes one bin, and whether it is steep within that bin.
     single_bin: bool
+    steep: bool
     # False if steeper and steeper curves, which only fill one bin, are equally good.
     determined: bool
     # Whether a curve that mainly describes one bin fits clearly better.
@@ -464,6 +465,7 @@ def _scan_exponential(
     if amplitude == 0:
         return None
     end = high if k > 0 else low
+    width = float(widths[np.argmax(share)])
     position = float(np.average((left + right) / 2, weights=(shape / np.max(shape)) ** 2))
     limit = -steepest if k < 0 else steepest
     return _ExponentialScan(
@@ -472,7 +474,8 @@ def _scan_exponential(
         amplitude=float(amplitude * np.exp(k * (position - end))),
         limited=bool(amplitude != free),
         single_bin=bool(np.max(share) > 0.9),
-        determined=abs(k) < 0.5 * steepest
+        steep=abs(k) * width > 1,
+        determined=abs(k) * width < 18
         or not slope_limits[0] <= limit <= slope_limits[1]
         or cost_of(limit) > cost * (1 + 1e-9) + 1e-24,
         other_is_better=other_is_better,
@@ -935,8 +938,12 @@ def fit_histogram_1d(
     to_centre: tuple[float, float] | None = None
     scan = None
     one_bin_message = (
-        "The slope cannot be determined, because the best curve only describes one bin. Set "
-        "bounds of k, exclude a spike at the edge with a shorter fit range, or use other bins."
+        "The slope cannot be determined, because the best curve only describes one bin. Exclude "
+        "a spike at the edge with a shorter fit range, use other bins, or set a lower and an "
+        "upper bound of k."
+    )
+    slope_bounded = config.model == "Exponential" and bool(
+        np.isfinite(lower_bounds[1]) and np.isfinite(upper_bounds[1])
     )
     if config.model == "Exponential":
         # At the centre of a long range, the curve can be many orders of magnitude below
@@ -955,7 +962,7 @@ def fit_histogram_1d(
         too_long = abs(scan.k * shift) > 700 or (
             abs(scan.amplitude) * np.exp(scan.k * shift) < np.finfo(float).tiny
         )
-        if not scan.determined or (too_long and scan.single_bin):
+        if (not scan.determined or (too_long and scan.single_bin)) and not slope_bounded:
             return failed(
                 one_bin_message,
                 bins_used=len(indices),
@@ -987,6 +994,22 @@ def fit_histogram_1d(
         )
         if attempts and not scan.limited:
             to_centre = float(np.exp(attempts[0].values[1] * shift)), attempts[0].values[0] * shift
+            at_centre = attempts[0].values[0] * to_centre[0]
+            bounded_amplitude = float(np.clip(at_centre, lower_bounds[0], upper_bounds[0]))
+            if abs(at_centre - bounded_amplitude) > 1e-9 * abs(at_centre):
+                # The fit moved past a bound of A, so repeat it at the centre from this bound.
+                attempts.clear()
+                to_centre = None
+                amplitude_x = x0
+                low_array = np.asarray(lower_bounds, dtype=float)
+                high_array = np.asarray(upper_bounds, dtype=float)
+                run(
+                    np.array([bounded_amplitude, scan.k]).clip(
+                        np.nextafter(low_array, np.inf), np.nextafter(high_array, -np.inf)
+                    ),
+                    np.array([abs(bounded_amplitude) or abs(at_centre), slope_scale]),
+                    max_steps,
+                )
     else:
         # The starts share the step limit of a single fit.
         for start, natural_scales in starts:
@@ -1069,20 +1092,18 @@ def fit_histogram_1d(
     if scan is not None:
         slope_error = uncertainties["k"]
         # A flat curve can also have most of its weight in one bin, if that bin is wide.
-        steep = abs(parameters["k"]) * float(np.min(fit_right - fit_left)) > 1
-        bounded = "k" in (config.bounds or {})
         if (
             scan.single_bin
-            and steep
-            and not bounded
+            and scan.steep
+            and not slope_bounded
             and slope_error is not None
             and slope_error > abs(parameters["k"])
         ):
             return failed(one_bin_message, bins_used=len(indices), bins_excluded=excluded)
         if scan.other_is_better:
             notes.append(
-                "Another curve fits better, but mainly describes one bin. To get it, set "
-                "bounds of k."
+                "Another curve fits better, but mainly describes one bin. To get it, set a "
+                "lower and an upper bound of k."
             )
     if count_errors:
         notes.append(

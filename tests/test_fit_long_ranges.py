@@ -137,7 +137,7 @@ def test_a_spike_that_hides_the_other_entries_is_explained() -> None:
     contents[-1] += 40_000
     result = fit_histogram_1d(_histogram(contents, 200), FitConfig("Exponential"))
     assert not result.success
-    assert "exclude a spike at the edge" in result.message
+    assert "Exclude a spike at the edge" in result.message
 
 
 def test_a_few_outliers_are_not_preferred_to_the_highest_bin() -> None:
@@ -191,7 +191,7 @@ def test_a_note_explains_how_to_get_the_other_curve() -> None:
     assert "Another curve" not in result.message
 
 
-@pytest.mark.parametrize("bounds", [(0.1, None), (0.1, 0.5), (0.2, 0.25)])
+@pytest.mark.parametrize("bounds", [(0.1, 0.5), (0.2, 0.25), (0.05, 0.15)])
 def test_bounds_give_the_other_curve_without_variances(bounds) -> None:
     edges = np.linspace(0, 400, 11)
     contents = np.round(10_000 * -np.diff(np.exp(-edges / 40)))
@@ -203,6 +203,47 @@ def test_bounds_give_the_other_curve_without_variances(bounds) -> None:
     result = fit_histogram_1d(_histogram(contents, 400), config)
     assert result.success, result.message
     assert result.parameters["k"] >= bounds[0]
+
+
+def test_one_bound_of_the_slope_is_not_enough_for_a_curve_for_one_bin() -> None:
+    values = np.random.default_rng(1).exponential(40, 20_000)
+    contents = np.histogram(values, 40, (0, 400))[0].astype(float)
+    contents[-1] += 8_000
+    results = {
+        bounds: fit_histogram_1d(
+            _histogram(contents, 400), FitConfig("Exponential", bounds={"k": bounds})
+        )
+        for bounds in [(0.01, None), (0.1, 0.5)]
+    }
+    assert not results[0.01, None].success
+    assert "set a lower and an upper bound of k" in results[0.01, None].message
+    assert results[0.1, 0.5].success, results[0.1, 0.5].message
+
+
+def test_a_spike_in_a_wide_last_bin_is_explained() -> None:
+    edges = np.geomspace(0.1, 50, 101)
+    contents = np.round(10_000 * -np.diff(np.exp(-edges / 5)))
+    contents[-1] += 20_000
+    histogram = hist.Hist(hist.axis.Variable(edges))
+    histogram.view()[:] = contents
+    result = fit_histogram_1d(histogram, FitConfig("Exponential"))
+    assert not result.success
+    assert "only describes one bin" in result.message
+
+
+@pytest.mark.parametrize("factor", [0.01, 0.2, 5, 100])
+def test_the_statistic_belongs_to_the_curve_at_a_bound_of_the_amplitude(factor) -> None:
+    contents = np.histogram(np.random.default_rng(1).exponential(40, 20_000), 50, (0, 8000))[0]
+    histogram = _histogram(contents.astype(float), 8000)
+    free = fit_histogram_1d(histogram, FitConfig("Exponential")).parameters["A"]
+    bound = (free * factor, None) if factor > 1 else (None, free * factor)
+    result = fit_histogram_1d(histogram, FitConfig("Exponential", bounds={"A": bound}))
+    assert result.success, result.message
+    assert result.parameters["A"] == pytest.approx(free * factor, rel=1e-6)
+    left = np.arange(50) * 160.0
+    amplitude, k = result.parameters["A"], result.parameters["k"]
+    model = amplitude / k * (np.exp(k * (left + 160 - 4000)) - np.exp(k * (left - 4000)))
+    assert result.statistic == pytest.approx(np.sum((model - contents) ** 2), rel=1e-3, abs=1)
 
 
 def test_a_flat_curve_with_one_wide_bin_is_accepted() -> None:

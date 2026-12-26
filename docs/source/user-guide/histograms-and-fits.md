@@ -206,11 +206,13 @@ alone. Parameter guesses and physically meaningful default bounds
 (for example `A ≥ 0`, `sigma > 0`, `alpha` in [0.001, 100] and `n` in
 [1.0001, 10⁴]) are provided automatically; both can be overridden under
 **Override initial parameters and bounds**. The fit of an Exponential compares all
-slopes, so initial values do not change its result; use bounds of `k` to select another
-curve. If the best curve would only describe one bin, such as overflow values collected
-in the last bin, the fit prefers a wider curve that is about as good, or that describes
-the other bins much better if these hold at least a fifth of the content of that bin. A
-note says if the other curve fits clearly better. If you enter only a lower or only an
+slopes, so initial values do not change its result. To select another curve, set a
+lower and an upper bound of `k`. If the best curve would only describe one bin, such
+as values that were clipped to the upper limit before, the fit prefers a wider curve
+that is about as good, or that describes the other bins better if these hold at least
+a fifth of the content of that bin. A note says if the other curve fits clearly
+better. The fit fails with a message if only one bin is described and the slope is
+therefore unknown. If you enter only a lower or only an
 upper bound, the default bound on the other side is kept. An invalid entry in a
 fit range or parameter field is marked with a warning next to the field, and the
 fit then fails with a message while the histogram is still drawn; `inf` and
