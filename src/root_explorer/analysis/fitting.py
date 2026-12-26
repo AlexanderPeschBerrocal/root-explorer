@@ -343,6 +343,8 @@ class _ExponentialScan:
     single_bin: bool
     # False if steeper and steeper curves, which only fill one bin, are equally good.
     determined: bool
+    # Whether a curve that mainly describes one bin fits clearly better.
+    steeper_is_better: bool
 
 
 def _scan_exponential(
@@ -437,14 +439,24 @@ def _scan_exponential(
     squares, share = residuals(k)
     peak = int(np.argmax(share))
     others = np.arange(len(values)) != peak
-    if share[peak] > 0.9 and np.sum(np.abs(values[others])) > 0.2 * abs(values[peak]):
+    steeper_is_better = False
+    if share[peak] > 0.9:
         # The curve only describes one bin, for example overflow values in the last bin
-        # or a default value. Prefer a wider curve if it describes most of the other
-        # bins' contents, unless they only hold a few outliers.
+        # or a default value. Prefer a wider curve if the data do not distinguish the two
+        # (within two standard deviations), as with few entries, or if it describes most
+        # of the other bins' contents, unless they only hold a few outliers. If the data
+        # allow any steeper slope as well, a small improvement in the other bins is enough.
+        any_slope = cost_of(steepest if k > 0 else -steepest) <= cost * (1 + 0.1 / len(values))
+        needed = 1.0 if any_slope else 0.5
+        similar = cost * (1 + 4 / max(len(values) - 2, 1))
+        others_matter = np.sum(np.abs(values[others])) > 0.2 * abs(values[peak])
         for other_k, other_cost in candidates[1:]:
             other_squares, other_share = residuals(other_k)
-            describes_others = np.sum(other_squares[others]) < 0.5 * np.sum(squares[others])
-            if np.max(other_share) <= 0.9 and describes_others:
+            describes_others = np.sum(other_squares[others]) < needed * np.sum(squares[others])
+            if np.max(other_share) <= 0.9 and (
+                other_cost <= similar or (others_matter and describes_others)
+            ):
+                steeper_is_better = other_cost > similar
                 k, cost = other_k, other_cost
                 break
     _, share = residuals(k)
@@ -463,6 +475,7 @@ def _scan_exponential(
         determined=abs(k) < 0.5 * steepest
         or not slope_limits[0] <= limit <= slope_limits[1]
         or cost_of(limit) > cost * (1 + 1e-9) + 1e-24,
+        steeper_is_better=steeper_is_better,
     )
 
 
@@ -921,6 +934,10 @@ def fit_histogram_1d(
     # derivative of A with respect to k in units of that factor.
     to_centre: tuple[float, float] | None = None
     scan = None
+    one_bin_message = (
+        "The slope cannot be determined, because the best curve only describes one bin. Set "
+        "bounds of k, exclude a spike at the edge with a shorter fit range, or use other bins."
+    )
     if config.model == "Exponential":
         # At the centre of a long range, the curve can be many orders of magnitude below
         # the data. A is then too small to be resolved, and the fit stopped at a wrong
@@ -935,11 +952,12 @@ def fit_histogram_1d(
         )
     if scan is not None:
         shift = x0 - scan.position
-        too_long = abs(scan.k * shift) > 700
+        too_long = abs(scan.k * shift) > 700 or (
+            abs(scan.amplitude) * np.exp(scan.k * shift) < np.finfo(float).tiny
+        )
         if not scan.determined or (too_long and scan.single_bin):
             return failed(
-                "The slope cannot be determined, because the best curve only describes one "
-                "bin. Exclude a spike at the edge with a shorter fit range, or use narrower bins.",
+                one_bin_message,
                 bins_used=len(indices),
                 bins_excluded=excluded,
             )
@@ -1048,6 +1066,15 @@ def fit_histogram_1d(
     except np.linalg.LinAlgError:
         notes.append("Covariance is singular; uncertainties are unavailable.")
 
+    if scan is not None:
+        slope_error = uncertainties["k"]
+        if scan.single_bin and slope_error is not None and slope_error > abs(parameters["k"]):
+            return failed(one_bin_message, bins_used=len(indices), bins_excluded=excluded)
+        if scan.steeper_is_better:
+            notes.append(
+                "A steeper curve fits better, but mainly describes one bin. To get it, set "
+                "bounds of k."
+            )
     if count_errors:
         notes.append(
             "The histogram stores no Sumw2, so ROOT's default bin errors √N of the bin "
@@ -1061,10 +1088,11 @@ def fit_histogram_1d(
         )
         notes.append(f"{excluded} bin(s) excluded because {reason}.")
     if config.use_variances and statistic > 10 * ndof:
+        change = "Other initial values" if scan is None else "Bounds of k"
         notes.append(
             f"The chi-squared per degree of freedom is {statistic / ndof:.3g}, so the curve does "
-            "not describe the data within the errors. Other initial values, another fit range or "
-            "another model may help."
+            f"not describe the data within the errors. {change}, another fit range or another "
+            "model may help."
         )
     return FitResult(
         config.model,

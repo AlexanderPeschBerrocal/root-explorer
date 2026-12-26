@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import hist
 import numpy as np
 import pytest
@@ -135,7 +137,7 @@ def test_a_spike_that_hides_the_other_entries_is_explained() -> None:
     contents[-1] += 40_000
     result = fit_histogram_1d(_histogram(contents, 200), FitConfig("Exponential"))
     assert not result.success
-    assert "Exclude a spike at the edge" in result.message
+    assert "exclude a spike at the edge" in result.message
 
 
 def test_a_few_outliers_are_not_preferred_to_the_highest_bin() -> None:
@@ -155,6 +157,46 @@ def test_a_separate_peak_is_not_preferred_to_a_steep_decay() -> None:
     result = fit_histogram_1d(_histogram(contents, 40), config)
     assert result.success, result.message
     assert result.parameters["k"] < -2
+
+
+def test_few_entries_do_not_give_a_curve_for_one_bin() -> None:
+    # The first of 100 bins holds three of 20 entries, so a curve for this bin is best.
+    values = np.random.default_rng(19).exponential(40, 20)
+    values -= values.min()
+    contents, _ = np.histogram(values, 100)
+    histogram = _histogram(contents.astype(float), values.max())
+    result = fit_histogram_1d(histogram, FitConfig("Exponential"))
+    assert result.success, result.message
+    assert result.parameters["k"] == pytest.approx(-0.0191, abs=0.001)
+
+
+def test_a_curve_for_one_bin_without_a_known_slope_fails() -> None:
+    values = np.random.default_rng(1).exponential(40, 20_000)
+    contents = np.histogram(values, 100, (0, 240))[0].astype(float)
+    contents[-1] += 20_000
+    result = fit_histogram_1d(_histogram(contents, 240), FitConfig("Exponential"))
+    assert not result.success
+    assert "only describes one bin" in result.message
+
+
+def test_a_note_explains_how_to_get_a_steeper_curve() -> None:
+    contents = np.array([28.0] + [1.0] * 7)
+    config = FitConfig("Exponential", use_variances=True)
+    result = fit_histogram_1d(_histogram(contents, 8), config)
+    assert result.success and abs(result.parameters["k"]) < 1
+    assert "A steeper curve fits better" in result.message
+    steep = replace(config, bounds={"k": (None, -1.0)})
+    result = fit_histogram_1d(_histogram(contents, 8), steep)
+    assert result.success and result.parameters["k"] == pytest.approx(-3.255, abs=0.01)
+    assert "A steeper curve" not in result.message
+
+
+def test_a_poor_fit_suggests_bounds_of_the_slope() -> None:
+    contents = np.where(np.arange(20) % 2, 1000.0, 10.0)
+    config = FitConfig("Exponential", use_variances=True)
+    result = fit_histogram_1d(_histogram(contents, 20), config)
+    assert "Bounds of k, another fit range" in result.message
+    assert "initial values" not in result.message
 
 
 @pytest.mark.parametrize(("bins", "high"), [(10, 1000), (100, 1e6)])
