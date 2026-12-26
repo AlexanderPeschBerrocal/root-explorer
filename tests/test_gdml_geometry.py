@@ -745,6 +745,25 @@ def test_a_comment_that_ends_like_a_start_does_not_hide_an_external_entity(tmp_p
         _scene(tmp_path, text)
 
 
+def test_commented_out_external_entities_are_ignored(tmp_path) -> None:
+    text = _single("&solids;").replace(
+        '<?xml version="1.0"?>',
+        '<?xml version="1.0"?>\n<!DOCTYPE gdml [<!-- old\n'
+        '<!ENTITY solids SYSTEM "solids.xml">\n-->]>',
+    )
+    with pytest.raises(ET.ParseError, match="undefined entity"):
+        _scene(tmp_path, text)
+
+
+def test_external_entities_with_line_breaks_are_explained(tmp_path) -> None:
+    text = _single("&solids;").replace(
+        '<?xml version="1.0"?>',
+        '<?xml version="1.0"?>\n<!DOCTYPE gdml [<!ENTITY\n  solids\n  SYSTEM "solids.xml">]>',
+    )
+    with pytest.raises(ValueError, match="include other files via XML entities"):
+        _scene(tmp_path, text)
+
+
 def test_external_parameter_entities_are_explained(tmp_path) -> None:
     text = _single("&solids;").replace(
         '<?xml version="1.0"?>',
