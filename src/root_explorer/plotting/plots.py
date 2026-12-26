@@ -439,8 +439,14 @@ def calculate_correlations(x: np.ndarray, y: np.ndarray) -> CorrelationResult:
 def _pearson_correlation(x: np.ndarray, y: np.ndarray) -> float:
     """Return a stable Pearson coefficient, or NaN when it is undefined."""
 
-    x_centered = x - np.mean(x)
-    y_centered = y - np.mean(y)
+    # Rounding of the mean would give constant values a small spread, and it can
+    # exceed the spread of values that are close together but far from zero.
+    x_centered = x - x[0]
+    y_centered = y - y[0]
+    if not np.any(x_centered) or not np.any(y_centered):
+        return np.nan
+    x_centered -= np.mean(x_centered)
+    y_centered -= np.mean(y_centered)
     denominator = np.linalg.norm(x_centered) * np.linalg.norm(y_centered)
     if denominator == 0 or not np.isfinite(denominator):
         return np.nan

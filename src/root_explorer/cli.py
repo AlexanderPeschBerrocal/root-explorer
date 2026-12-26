@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import glob
+import os
 import sys
 from collections.abc import Sequence
 from importlib.resources import files
@@ -103,7 +105,11 @@ def streamlit_arguments(argv: Sequence[str] | None = None) -> list[str]:
         root_file = args.root_file
         if not root_file.startswith(REMOTE_PREFIXES):
             # The app may run with a different working directory, so pass an absolute path.
-            root_file = str(Path(root_file).expanduser().resolve())
+            path = str(Path(root_file).expanduser().resolve())
+            if glob.has_magic(root_file) and os.path.basename(root_file) in {"", "."}:
+                # Path drops this ending, with which a pattern matches directories only.
+                path = os.path.join(path, "")
+            root_file = path
         arguments.extend(["--", root_file])
     return arguments
 

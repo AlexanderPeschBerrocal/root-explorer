@@ -15,7 +15,11 @@ from streamlit.testing.v1 import AppTest
 
 from root_explorer import cli
 from root_explorer.io.root import parse_cli_rootfile
-from root_explorer.io.source import REMOTE_PREFIXES
+from root_explorer.io.source import (
+    REMOTE_PREFIXES,
+    SourceUnavailableError,
+    resolve_local_source,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -250,3 +254,18 @@ def test_python_module_launch_serves_the_application(root_path, tmp_path) -> Non
     finally:
         process.terminate()
         process.wait(timeout=20)
+
+
+@pytest.mark.parametrize("ending", ["/", "/."])
+def test_a_pattern_for_directories_does_not_open_a_file(tmp_path, monkeypatch, ending) -> None:
+    (tmp_path / "run_1").mkdir()
+    for name in ("run_1/data.root", "run_2.root"):
+        (tmp_path / name).touch()
+    monkeypatch.chdir(tmp_path)
+
+    argument = cli.streamlit_arguments([f"run_*{ending}"])[-1]
+    with pytest.raises(SourceUnavailableError, match=r"use `.*run_\*/\*\.root`"):
+        resolve_local_source(argument)
+    # Without the slash, and for a directory, nothing changes.
+    assert cli.streamlit_arguments(["run_*"])[-1] == str(tmp_path.resolve() / "run_*")
+    assert cli.streamlit_arguments(["run_1/"])[-1] == str(tmp_path.resolve() / "run_1")

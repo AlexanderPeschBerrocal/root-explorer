@@ -13,6 +13,7 @@ from streamlit.testing.v1 import AppTest
 
 from root_explorer.app.controls import rapidity_default
 from root_explorer.app.main import APP_ICON
+from root_explorer.io import histograms as root_histograms
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -1283,3 +1284,78 @@ def test_static_plot_code_export_failure_keeps_the_plot(monkeypatch) -> None:
     warnings: list[str] = []
     assert plotting._safe_generate_plot_code(None, warnings) is None  # type: ignore[arg-type]
     assert warnings == ["Plot-code export unavailable: could not get source code"]
+
+
+def _write_cycles(path: Path) -> None:
+    """Write two cycles of ``h``, filled once and twice, and one cycle of ``other``."""
+    with uproot.recreate(path) as file:
+        for entries in (1, 2):
+            file["folder/h"] = np.histogram(np.zeros(entries), bins=3, range=(-1, 2))
+        file["other"] = np.histogram(np.zeros(5), bins=3, range=(-1, 2))
+
+
+def test_every_listed_cycle_can_be_opened(tmp_path) -> None:
+    path = tmp_path / "cycles.root"
+    _write_cycles(path)
+    at = _load_root_file(make_app_test(), path)
+
+    def selector():
+        return next(box for box in at.selectbox if box.label == "Object to inspect")
+
+    assert [option.split(" (")[0] for option in selector().options] == ["folder/h", "other"]
+    at.toggle(key="root_object_show_all_cycles").set_value(True).run()
+    names = [option.split(" (")[0] for option in selector().options]
+    assert names == ["folder/h;1", "folder/h;2", "other"]
+
+    for name, entries in (("folder/h;1", 1), ("folder/h;2", 2), ("folder/h;1", 1)):
+        selector().select_index(names.index(name)).run()
+        at.button(key="root_object_open").click().run()
+        assert not at.exception
+        assert at.session_state["root_inspector_open"][1] == name
+        table = next(frame.value for frame in at.dataframe if "object" in frame.value.columns)
+        assert [text.strip(" ↳") for text in table["object"]] == ["folder", "h;1", "h;2", "other"]
+        contents = root_histograms.read_histogram(str(path), name).histogram.values()
+        assert contents.sum() == entries
+
+
+def test_object_labels_only_change_together_with_the_selector(tmp_path) -> None:
+    path = tmp_path / "mixed.root"
+    with uproot.recreate(path) as file:
+        file["aa"] = np.histogram(np.zeros(1), bins=3, range=(-1, 2))
+        file["mixed"] = "a text, which cannot be opened"
+        file["mixed"] = np.histogram(np.zeros(2), bins=3, range=(-1, 2))
+    at = _load_root_file(make_app_test(), path)
+    # A browser would lose the selection if the labels of the same selector changed.
+    seen = {}
+    for all_cycles in (False, True):
+        at.toggle(key="root_object_show_all_cycles").set_value(all_cycles).run()
+        for query in ("", "mixed", "TH1D"):
+            at.text_input(key="root_object_filter").input(query).run()
+            box = next(item for item in at.selectbox if item.label == "Object to inspect")
+            assert seen.setdefault(box.key, box.options) == box.options
+            assert box.options[-1] == "mixed (TH1D)"
+
+
+def test_replaced_file_and_unusual_names_keep_the_selector_unique(tmp_path) -> None:
+    def selector(at):
+        return next(box for box in at.selectbox if box.label == "Object to inspect")
+
+    values, edges = np.zeros(3), np.arange(4.0)
+    path = tmp_path / "names.root"
+    with uproot.recreate(path) as file:
+        file["h"] = (values, edges)
+        file["h"] = (values, edges)
+        file["h;1"] = (values, edges)
+    at = _load_root_file(make_app_test(), path)
+    at.toggle(key="root_object_show_all_cycles").set_value(True).run()
+    options = [option.split(" (")[0] for option in selector(at).options]
+    assert sorted(options) == ["h;1", "h;1;1", "h;2"]
+
+    # Other classes give other labels, so the selector must be a new one.
+    key = selector(at).key
+    with uproot.recreate(path) as file:
+        for name in ("h", "h", "h;1"):
+            file[name] = (np.zeros((3, 3)), edges, edges)
+    at.run()
+    assert all("(TH2D)" in option for option in selector(at).options)
+    assert selector(at).key != key

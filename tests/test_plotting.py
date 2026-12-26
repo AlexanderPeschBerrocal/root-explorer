@@ -239,6 +239,32 @@ def test_singular_2d_kde_warns_without_hiding_histogram() -> None:
     plt.close(figure)
 
 
+@pytest.mark.parametrize("constant", [0.1, 1e-300, 123456789.123, -1e16, 1e300])
+@pytest.mark.parametrize("size", [2, 3, 10, 1001])
+def test_correlations_of_constant_values_are_undefined(constant, size) -> None:
+    values = np.full(size, constant)
+    for x, y in (
+        (values, np.full(size, 0.2)),
+        (values, np.arange(size)),
+        (np.arange(size), values),
+    ):
+        result = calculate_correlations(x, y)
+        assert np.isnan(result.pearson_r)
+        assert np.isnan(result.spearman_rho)
+
+
+def test_correlation_of_close_values_far_from_zero() -> None:
+    assert calculate_correlations(
+        np.array([1e16, 1e16 + 2]), np.array([0.0, 1.0])
+    ).pearson_r == pytest.approx(1.0)
+    rng = np.random.default_rng(291)
+    x = rng.integers(0, 1000, 500).astype(float)
+    y = x + rng.normal(0, 300, 500)
+    expected = np.corrcoef(x, y)[0, 1]
+    for offset in (0.0, 1.7e9, 2.0**52):
+        assert calculate_correlations(x + offset, y).pearson_r == pytest.approx(expected)
+
+
 def test_correlations_cover_linear_rank_and_non_finite_behaviour() -> None:
     positive = calculate_correlations(np.array([1.0, 2.0, 3.0]), np.array([2.0, 4.0, 6.0]))
     negative = calculate_correlations(np.array([1.0, 2.0, 3.0]), np.array([6.0, 4.0, 2.0]))
