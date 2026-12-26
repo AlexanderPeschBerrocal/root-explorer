@@ -1106,11 +1106,10 @@ def _run_export_script(source: str, tmp_path, *, encoding: str = "utf-8") -> str
 
 @pytest.mark.parametrize("encoding", ["ascii", "cp1252", "utf-8"])
 def test_exported_fit_prints_in_any_output_encoding(root_path, tmp_path, encoding) -> None:
-    config = FitConfig("Custom expression", expression="A * exp(-x / τ)", use_variances=True)
-    request = _full_histogram_request(root_path, fit_config=config, weight_branch=None)
-    # Without weights, the fit fails with a message that contains "sum(w²)".
+    config = FitConfig("Custom expression", expression="A * x + τ")
+    request = _full_histogram_request(root_path, fit_config=config)
     output = _run_export_script(generate_static_plot_code(request), tmp_path, encoding=encoding)
-    expected = "Fit failed: Explicit stored sum(w²) variances"
+    expected = "τ = "
     assert expected.encode(encoding, "backslashreplace").decode(encoding) in output
 
 

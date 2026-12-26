@@ -351,6 +351,14 @@ def test_the_check_of_an_event_plot_only_reads_its_event(precision_file) -> None
     )
 
 
+def test_the_check_only_reads_the_selected_entries(precision_file) -> None:
+    hits = VariableSpec(mode="branch", branch="hit_id")
+    for start, stop, expected in ((0, 3, True), (0, 1, True), (1, 3, False)):
+        context = DataContext(str(precision_file), "Events", 3, start, stop, [], [])
+        source = _export(precision_file, None, x_spec=hits, context=context)
+        assert ("integer_precision_warnings" in source) is expected
+
+
 def test_the_warnings_of_a_3d_plot_include_the_z_variable(precision_file) -> None:
     from root_explorer.app.plotting import _integer_precision_warnings
 
