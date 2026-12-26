@@ -17,7 +17,11 @@ from streamlit.testing.v1 import AppTest
 from uproot.writing.identify import to_TAxis, to_TH1x, to_TH2x, to_TProfile, to_TProfile2D
 
 from root_explorer.analysis.fitting import FitConfig
-from root_explorer.io.histograms import UnsupportedHistogramError, read_histogram
+from root_explorer.io.histograms import (
+    UnsupportedHistogramError,
+    histogram_from_object,
+    read_histogram,
+)
 from root_explorer.plotting.histogram_codegen import generate_histogram_plot_code
 from root_explorer.plotting.histograms import (
     HistogramPlotSpec,
@@ -432,14 +436,14 @@ def test_negative_bins_without_sumw2_keep_their_error(tmp_path):
     assert (result.bins_used, result.bins_excluded) == (5, 1)
 
 
-def _buffered(first, *, automatic_range=False, classname="TH1D"):
-    """A histogram as ROOT writes it with 100 filled but unbinned entries."""
+def _buffered(first, *, automatic_range=False, classname="TH1D", contents=None):
+    """A histogram as ROOT writes it; ``first`` is the number of unbinned entries."""
     maximum = 0.0 if automatic_range else 4.0
     axis = {"fTitle": "", "fNbins": 4, "fXmin": 0.0, "fXmax": maximum}
     arguments = {
         "fName": "buffered",
         "fTitle": "",
-        "data": np.zeros(6),
+        "data": np.zeros(6) if contents is None else np.array([0.0, *contents, 0.0]),
         "fXaxis": to_TAxis(fName="xaxis", **axis),
     }
     moments = ["fEntries", "fTsumw", "fTsumw2", "fTsumwx", "fTsumwx2"]
@@ -475,13 +479,31 @@ def test_unbinned_buffered_entries_are_refused(tmp_path, classname, automatic_ra
         read_histogram(str(path), "h")
 
 
+def test_unbinned_entries_are_refused_if_other_entries_are_in_the_bins(tmp_path):
+    # ROOT writes this if SetBuffer is called after some entries were filled.
+    path = tmp_path / "buffered.root"
+    with uproot.recreate(path) as root_file:
+        root_file["h"] = _buffered(50.0, contents=[10.0, 20.0, 30.0, 40.0])
+    with pytest.raises(UnsupportedHistogramError, match=r"50 buffered entries .* are missing"):
+        read_histogram(str(path), "h")
+
+
 @pytest.mark.parametrize("first", [0.0, -100.0])
 def test_a_buffer_without_unbinned_entries_is_accepted(tmp_path, first):
     # ROOT keeps the buffer with a negative count after filling its entries into bins.
     path = tmp_path / "buffered.root"
+    contents = [10.0, 20.0, 30.0, 40.0]
     with uproot.recreate(path) as root_file:
-        root_file["h"] = _buffered(first)
-    assert read_histogram(str(path), "h").histogram.values().tolist() == [0, 0, 0, 0]
+        root_file["h"] = _buffered(first, contents=contents)
+    assert read_histogram(str(path), "h").histogram.values().tolist() == contents
+
+
+def test_an_object_without_a_buffer_member_is_accepted():
+    histogram = _buffered(100.0, contents=[1.0, 2.0, 3.0, 4.0])
+    for base in histogram.bases:
+        base._members.pop("fBuffer", None)
+    assert histogram.member("fBuffer", none_if_missing=True) is None
+    assert histogram_from_object(histogram).histogram.values().tolist() == [1, 2, 3, 4]
 
 
 def test_the_app_and_the_export_explain_buffered_entries(tmp_path):

@@ -96,20 +96,21 @@ def _profile2d_fallback(obj: Any) -> hist.Hist:
 
 
 def _refuse_buffered_entries(obj: Any) -> None:
-    """Refuse a histogram whose entries ROOT has not filled into the bins yet.
+    """Refuse a histogram with entries that ROOT has not filled into the bins yet.
 
-    ROOT keeps the first entries in ``fBuffer`` if the axis range is automatic or
-    ``SetBuffer`` was called. The bins of an object written in this state are empty.
-    ROOT fills them after reading; Uproot does not. The first buffer element is the
-    number of these entries, negative once they are in the bins.
+    ROOT keeps entries in ``fBuffer`` if the axis range is automatic or ``SetBuffer``
+    was called. They are missing from the bins of an object written in this state,
+    which are usually all empty. ROOT fills them after reading; Uproot does not. The
+    first buffer element is their number, negative once they are in the bins.
     """
-    buffer = np.asarray(obj.member("fBuffer", none_if_missing=True), dtype=float).ravel()
-    if buffer.size and buffer[0] > 0:
-        raise UnsupportedHistogramError(
-            f"This {obj.classname} was saved before ROOT filled its {int(buffer[0]):,} buffered "
-            "entries into bins, so all of its bins are empty in the file. Call BufferEmpty() on "
-            "it in ROOT and write it again."
-        )
+    buffer = obj.member("fBuffer", none_if_missing=True)
+    if buffer is None or len(buffer) == 0 or buffer[0] <= 0:
+        return
+    raise UnsupportedHistogramError(
+        f"This {obj.classname} was saved before ROOT filled its {int(buffer[0]):,} buffered "
+        "entries into bins, so they are missing from the bins in the file. Call BufferEmpty() "
+        "on it in ROOT and write it again."
+    )
 
 
 def histogram_from_object(obj: Any) -> PersistedHistogram:
