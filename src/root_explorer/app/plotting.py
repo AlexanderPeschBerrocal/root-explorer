@@ -24,7 +24,6 @@ from ..analysis.arrays import (
 )
 from ..analysis.fitting import FitConfig, fit_histogram_1d
 from ..analysis.histograms import InvalidHistogramRangeError
-from ..analysis.precision import integer_precision_warnings
 from ..analysis.statistics import (
     describe_weighted_array,
     sum_of_weights_is_positive,
@@ -38,6 +37,7 @@ from ..plotting.codegen import generate_static_plot_code
 from ..plotting.pipeline import (
     STATIC_PLOT_TYPES,
     StaticPlotSpec,
+    plot_precision_warnings,
     prepare_static_plot,
     render_prepared_static_plot,
 )
@@ -599,23 +599,9 @@ def _build_static_plot_result(request: PlotRequest) -> dict[str, Any]:
 
 
 def _integer_precision_warnings(request: PlotRequest) -> list[str]:
-    """Warn about plotted, coloured, weighting or cut branches beyond 2**53 (#166)."""
+    """Return the warnings that an exported script of the plot also prints."""
 
-    active_cuts = [
-        spec
-        for spec, (low, high) in zip(request.cut_specs, request.cut_bounds, strict=True)
-        if low is not None or high is not None
-    ]
-    context = request.context
-    return integer_precision_warnings(
-        [request.x_spec, request.y_spec, request.z_spec, request.color_spec, *active_cuts],
-        [request.weight_branch],
-        context.root_path,
-        context.event_container_name,
-        context.entry_start,
-        context.entry_stop,
-        request.event_index,
-    )
+    return plot_precision_warnings(request.to_static_spec(), request.z_spec)
 
 
 def _build_3d_plot_result(request: PlotRequest) -> dict[str, Any]:

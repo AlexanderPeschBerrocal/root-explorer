@@ -76,7 +76,7 @@ class StaticPlotSpec:
     fit_config: FitConfig | None = None
 
 
-def static_precision_warnings(spec: StaticPlotSpec) -> list[str]:
+def plot_precision_warnings(spec: StaticPlotSpec, z_spec: VariableSpec | None = None) -> list[str]:
     """Warn about plotted, coloured, weighting or cut branches beyond 2**53 (#166)."""
 
     active_cuts = [
@@ -85,7 +85,7 @@ def static_precision_warnings(spec: StaticPlotSpec) -> list[str]:
         if low is not None or high is not None
     ]
     return integer_precision_warnings(
-        [spec.x_spec, spec.y_spec, spec.color_spec, *active_cuts],
+        [spec.x_spec, spec.y_spec, z_spec, spec.color_spec, *active_cuts],
         [spec.weight_branch],
         spec.root_path,
         spec.tree_name,
