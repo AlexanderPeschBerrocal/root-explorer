@@ -231,7 +231,8 @@ def test_a_spike_in_a_wide_last_bin_is_explained() -> None:
     assert "only describes one bin" in result.message
 
 
-@pytest.mark.parametrize("factor", [0.01, 0.2, 5, 100])
+# With 0.9 and 1.1, the fit first moves past the bound and is repeated from there.
+@pytest.mark.parametrize("factor", [0.01, 0.2, 0.9, 1.1, 5, 100])
 def test_the_statistic_belongs_to_the_curve_at_a_bound_of_the_amplitude(factor) -> None:
     contents = np.histogram(np.random.default_rng(1).exponential(40, 20_000), 50, (0, 8000))[0]
     histogram = _histogram(contents.astype(float), 8000)

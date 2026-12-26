@@ -226,12 +226,18 @@ other side removes the default. Fit failures display
 a warning without removing the histogram.
 
 The output table reports parameters and approximate local covariance-based
-uncertainties where identifiable. Ordinary least squares reports the
-sum of squared residuals, not a chi-squared p-value. Variance-weighted
-least squares reports a chi-squared statistic whose interpretation depends
-on the validity of the supplied variances. If it is more than 10 times the number
-of degrees of freedom, a note says that the curve does not describe the data. Fits
-are also reproduced by **Download plot code** when enabled.
+uncertainties where identifiable. **For ordinary least squares on counts, these
+uncertainties are usually too small**, because the fit assumes the same error in every
+bin: in tests, the true value was often within the uncertainty in less than half of
+the cases instead of 68 %, and far less often with many empty bins. The parameter
+values themselves are not biased by this. Do not quote these uncertainties as a result
+([#277](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/277)). Ordinary
+least squares reports the sum of squared residuals, not a chi-squared p-value, so it
+also does not tell whether the curve describes the data. Variance-weighted least
+squares reports a chi-squared statistic whose interpretation depends on the validity
+of the supplied variances. If it is more than 10 times the number of degrees of
+freedom, a note says that the curve does not describe the data. Fits are also
+reproduced by **Download plot code** when enabled.
 
 ## Custom mathematical histogram fits
 
