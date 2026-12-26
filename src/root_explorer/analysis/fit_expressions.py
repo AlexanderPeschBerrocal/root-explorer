@@ -7,6 +7,7 @@ User-provided source is never compiled or executed as Python.
 from __future__ import annotations
 
 import ast
+import re
 from collections.abc import Callable
 
 import numpy as np
@@ -34,6 +35,26 @@ def _fit_functions() -> dict[str, np.ufunc]:
     }
 
 
+def _refuse_root_function(name: str) -> None:
+    """Explain names of ROOT's predefined functions, which would become parameters."""
+    models = {
+        "gaus": "Gaussian",
+        "gausn": "Gaussian",
+        "expo": "Exponential",
+        "crystalball": "Crystal Ball",
+    }
+    if name in models:
+        raise ValueError(
+            f"The ROOT function {name!r} is not available here. "
+            f"Choose the fit model {models[name]!r} instead."
+        )
+    if name in ("landau", "breitwigner") or re.fullmatch(r"(pol|cheb)\d+", name):
+        raise ValueError(
+            f"The ROOT function {name!r} is not available here. "
+            "Write it as a formula, for example a + b * x."
+        )
+
+
 def _check_expression_node(node: ast.AST, parameters: list[str], depth: int = 0) -> None:
     if depth > MAX_EXPRESSION_DEPTH:
         raise ValueError("Expression nesting is too deep.")
@@ -46,6 +67,7 @@ def _check_expression_node(node: ast.AST, parameters: list[str], depth: int = 0)
         if abs(value) > 1e100 or not np.isfinite(float(value)):
             raise ValueError("Numeric literal is too large or non-finite.")
     elif isinstance(node, ast.Name):
+        _refuse_root_function(node.id)
         if node.id.startswith("_"):
             raise ValueError("Identifiers beginning with '_' are not allowed.")
         if node.id in FIT_FUNCTION_NAMES:
@@ -63,9 +85,13 @@ def _check_expression_node(node: ast.AST, parameters: list[str], depth: int = 0)
                 raise ValueError("Literal exponents above 64 are not supported.")
         _check_expression_node(node.left, parameters, depth + 1)
         _check_expression_node(node.right, parameters, depth + 1)
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitXor):
+        raise ValueError("Use ** instead of ^ for powers, for example x**2.")
     elif isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
         _check_expression_node(node.operand, parameters, depth + 1)
     elif isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Name):
+            _refuse_root_function(node.func.id)
         if (
             not isinstance(node.func, ast.Name)
             or node.func.id not in FIT_FUNCTION_NAMES
@@ -101,6 +127,12 @@ def _parsed_expression(expression: str) -> tuple[ast.Expression, tuple[str, ...]
 def discover_fit_parameters(expression: str) -> tuple[str, ...]:
     """Return first-occurrence-order free parameters from a validated expression."""
     return _parsed_expression(expression)[1]
+
+
+def expression_contains_x(expression: str) -> bool:
+    """Return whether a validated expression depends on x at all."""
+    tree = _parsed_expression(expression)[0]
+    return any(isinstance(node, ast.Name) and node.id == "x" for node in ast.walk(tree))
 
 
 def _polynomial_degree(node: ast.AST, names: set[str]) -> int:

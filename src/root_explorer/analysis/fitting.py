@@ -19,6 +19,7 @@ from scipy.special import erf
 from .fit_expressions import (
     discover_fit_parameters,
     evaluate_fit_expression,
+    expression_contains_x,
     expression_parameter_roles,
     fit_expression_evaluator,
 )
@@ -574,6 +575,32 @@ def _default_bounds(name: str, edges: np.ndarray) -> tuple[float, float]:
     return (-np.inf, np.inf)
 
 
+def _bound_note(
+    name: str,
+    value: float,
+    uncertainty: float | None,
+    scale: float,
+    bounds: tuple[float, float],
+    entered: tuple[float | None, float | None],
+) -> str | None:
+    """Say that a parameter stopped at a bound, or return None if it did not.
+
+    A weakly constrained parameter can stop slightly beside its bound. The distance is
+    then small compared with both its scale and its uncertainty.
+    """
+    for side, bound, own in zip(("lower", "upper"), bounds, entered, strict=True):
+        distance = abs(value - bound)
+        limit = 1e-6 * scale if uncertainty is None else min(1e-3 * scale, 0.01 * uncertainty)
+        if np.isfinite(bound) and distance <= max(limit, 1e-9 * abs(bound)):
+            default = (
+                " (a default, which can be changed under Override initial parameters and bounds)"
+                if own is None
+                else ""
+            )
+            return f"{name} stopped at its {side} bound {bound:.10g}{default}."
+    return None
+
+
 @dataclass(frozen=True)
 class _FitAttempt:
     """Result of the minimisation from one start."""
@@ -1109,6 +1136,33 @@ def fit_histogram_1d(
                 "Another curve fits better, but mainly describes one bin. To get it, set a "
                 "lower and an upper bound of k."
             )
+    bound_notes = []
+    for name, natural_scale, low, high in zip(
+        names, best.natural_scales, lower_bounds, upper_bounds, strict=True
+    ):
+        # A of an exponential was solved at another position than x0.
+        scale = abs(parameters[name]) if scan is not None and name == "A" else natural_scale
+        note = _bound_note(
+            name,
+            parameters[name],
+            uncertainties[name],
+            float(scale),
+            (low, high),
+            (config.bounds or {}).get(name, (None, None)),
+        )
+        if note is not None:
+            bound_notes.append(note)
+    notes.extend(bound_notes)
+    if any(error is not None for error in uncertainties.values()):
+        if bound_notes:
+            notes.append("The uncertainties may therefore not be meaningful.")
+        if not config.use_variances:
+            notes.append(
+                "The uncertainties assume the same error in every bin. For counts, they are "
+                "usually too small and should not be quoted."
+            )
+    if expression is not None and not expression_contains_x(expression):
+        notes.append("The expression does not contain x, so a constant was fitted.")
     if count_errors:
         notes.append(
             "The histogram stores no Sumw2, so ROOT's default bin errors √N of the bin "
