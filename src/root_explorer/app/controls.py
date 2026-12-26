@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 import streamlit as st
 
@@ -13,7 +14,7 @@ from ..analysis.precision import is_inexact_integer_bound
 from ..config import DEFAULT_MAX_POINTS
 from ..io.root import choose_default, split_collection
 from ..io.source import code_span
-from ..models import FieldInfo, VariableSpec
+from ..models import FieldInfo, FieldStructure, VariableSpec
 from ..plotting.plots import (
     DEFAULT_EXPORT_DPI,
     MAX_EXPORT_DPI,
@@ -109,6 +110,31 @@ def field_option_labels(field_info: Sequence[FieldInfo]) -> dict[str, str]:
             badges.append(field.dtype)
         labels[field.name] = f"{field.name}  " + " ".join(f"[{badge}]" for badge in badges)
     return labels
+
+
+_FIELD_BADGES = re.compile(
+    rf"  \[(?:{'|'.join(map(re.escape, get_args(FieldStructure)))}|fixed [\dx]+)\](?: \[[^\[\]]+\])?$"
+)
+
+
+def field_of_label(text: str) -> str:
+    """Return the field name of a label from ``field_option_labels``."""
+
+    return _FIELD_BADGES.sub("", text)
+
+
+def restore_field_selections(fields: Sequence[str]) -> None:
+    """Keep selected fields when the badges in the selectors change.
+
+    The browser sends the label of a selected option. After the labels change, it can
+    still send the old one, which Streamlit would replace by the default field.
+    """
+
+    for key, value in list(st.session_state.items()):
+        if isinstance(value, str) and field_of_label(value) != value:
+            name = field_of_label(value)
+            if name in fields:
+                st.session_state[key] = name
 
 
 def rapidity_default(options: Sequence[str]) -> int | None:
@@ -548,18 +574,19 @@ def histogram_weight_selector(
     notice_key = f"{prefix}_notice_weights"
     if st.session_state.get(weights_key):
         st.session_state.pop(notice_key, None)
-        branch = st.session_state.get(branch_key)
-        if branch is not None and branch not in fields:
+        branch = field_of_label(st.session_state.get(branch_key) or "")
+        if branch and branch not in fields:
             # Otherwise another branch would silently be used as weight.
             st.session_state[weights_key] = False
-            st.session_state[notice_key] = (
-                f"**Use weights** was switched off, because the selected data have no "
-                f"{item_name} {code_span(branch)}."
-            )
+            st.session_state[notice_key] = branch
     use_weights = st.checkbox("Use weights", value=False, key=weights_key)
     if not use_weights:
-        if notice_key in st.session_state:
-            st.warning(st.session_state[notice_key])
+        missing = st.session_state.get(notice_key)
+        if missing is not None and missing not in fields:
+            st.warning(
+                "**Use weights** was switched off, because the selected data do not offer the "
+                f"{item_name} {code_span(missing)}."
+            )
         return None
     option_labels = field_option_labels(field_info) if show_field_details else {}
     return st.selectbox(
@@ -741,7 +768,7 @@ def _missing_cut_branches(cut_key: str, fields: Sequence[str]) -> list[str]:
 
     other_settings = {f"{cut_key}_{name}" for name in ("mode", "longitudinal_kind", "min", "max")}
     selected = [
-        value
+        field_of_label(value)
         for key, value in st.session_state.items()
         if str(key).startswith(f"{cut_key}_")
         and key not in other_settings
@@ -755,17 +782,16 @@ def _remove_cuts_on_missing_branches(
 ) -> set[int]:
     """Clear the limits of cuts whose branch is missing, and return the inactive cuts.
 
-    The limits must not apply to another branch. Without limits, a cut would still
-    drop the missing values of that branch, so it stays inactive until the user
-    enters new limits.
+    The limits must not apply to another branch. Even without limits, a cut drops the
+    missing values of its branch, so it stays inactive until the user enters limits.
     """
 
     inactive = set()
     for i in range(MAX_CUTS):
         cut_key, notice_key = f"{prefix}_cut_{i}", f"{prefix}_notice_cut_{i}"
         limits = [str(st.session_state.get(f"{cut_key}_{side}", "")).strip() for side in _SIDES]
-        missing = _missing_cut_branches(cut_key, fields) if i < n_cuts and any(limits) else []
-        if missing:
+        missing = _missing_cut_branches(cut_key, fields) if i < n_cuts else []
+        if missing and (any(limits) or notice_key not in st.session_state):
             old = ", ".join(
                 f"{side}imum {code_span(limit)}"
                 for side, limit in zip(_SIDES, limits, strict=True)
@@ -773,10 +799,12 @@ def _remove_cuts_on_missing_branches(
             )
             for side in _SIDES:
                 st.session_state[f"{cut_key}_{side}"] = ""
+            # The message stays until the user reacts, so it must remain true if the
+            # first data are selected again.
             st.session_state[notice_key] = (
-                f"Cut {i + 1} ({old}) was removed, because the selected data have no "
-                f"{item_name} {' and '.join(map(code_span, missing))}. "
-                "Enter new limits to use it again."
+                f"Cut {i + 1}{f' ({old})' if old else ''} was removed when you selected data "
+                f"that do not offer the {item_name} {' and '.join(map(code_span, missing))}. "
+                "Enter limits to use it again."
             )
         elif i >= n_cuts or any(limits):
             # The user removed the cut or entered new limits.

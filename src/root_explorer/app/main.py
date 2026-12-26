@@ -8,6 +8,7 @@ import streamlit as st
 
 from .. import installed_version
 from ..config import APP_TITLE
+from .controls import restore_field_selections
 from .geometry import invalidate_geometry_results, render_geometry_sidebar, render_geometry_tab
 from .input import clear_data_results, invalidate_data_results, render_data_input
 from .pages import render_contents_tab, render_help_tab, render_root_objects_browser
@@ -72,6 +73,7 @@ def main() -> None:
         return
 
     invalidate_data_results(context)
+    restore_field_selections(context.fields)
     contents_label = f"{context.data_item_plural.title()} and objects"
     plot_tab, event_tab, contents_tab, geometry_tab, help_tab = st.tabs(
         [

@@ -6,8 +6,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import streamlit as st
 import uproot
 from streamlit.testing.v1 import AppTest
+
+from root_explorer.app import main as app_main
+from root_explorer.app.controls import field_of_label, field_option_labels
+from root_explorer.models import FieldInfo
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 FIRST = ("pt", "MET_pt", "mass", "w")
@@ -53,8 +58,8 @@ def test_limits_are_removed_if_the_new_file_lacks_the_branch(tmp_path, prefix) -
     _open(at, _write(tmp_path / "b.root", ("pt", "other")))
 
     message = (
-        "Cut 1 (minimum `10`) was removed, because the selected data have no branch "
-        "`MET_pt`. Enter new limits to use it again."
+        "Cut 1 (minimum `10`) was removed when you selected data that do not offer the "
+        "branch `MET_pt`. Enter limits to use it again."
     )
     assert _notices(at) == [message]
     assert at.text_input(key=f"{prefix}_cut_0_min").value == ""
@@ -119,7 +124,7 @@ def test_every_branch_of_a_ratio_is_checked(tmp_path) -> None:
     _open(at, _write(tmp_path / "b.root", ("pt", "other")))
     assert at.text_input(key="plot_cut_0_max").value == ""
     assert "Cut 1 (maximum `2`)" in _notices(at)[0]
-    assert "no branch `MET_pt`. Enter" in _notices(at)[0]
+    assert "the branch `MET_pt`. Enter" in _notices(at)[0]
 
 
 def test_another_tree_of_the_same_file_is_checked(tmp_path) -> None:
@@ -142,8 +147,94 @@ def test_weights_are_switched_off_if_the_branch_is_missing(tmp_path) -> None:
 
     _open(at, _write(tmp_path / "c.root", ("pt", "weight")))
     assert at.checkbox(key="plot_use_weights").value is False
-    message = "**Use weights** was switched off, because the selected data have no branch `w`."
+    message = (
+        "**Use weights** was switched off, because the selected data do not offer the branch `w`."
+    )
     assert _notices(at) == [message]
+    _open(at, tmp_path / "a.root")
+    assert _notices(at) == []  # the branch is there again
+    _open(at, tmp_path / "c.root")
     at.checkbox(key="plot_use_weights").check().run()
     assert _notices(at) == []
     assert at.selectbox(key="plot_weight_branch").value == "weight"
+
+
+def test_a_cut_without_limits_does_not_move_either(tmp_path) -> None:
+    at = _app(_write(tmp_path / "a.root", FIRST))
+    at.number_input(key="plot_n_cuts").set_value(1).run()
+    at.selectbox(key="plot_cut_0_branch").select("MET_pt").run()
+    path = tmp_path / "b.root"
+    with uproot.recreate(path) as file:
+        file.mktree("tree0", {"pt": np.float64, "x": np.float64})
+        file["tree0"].extend({"pt": np.array([1.0, np.nan, 30.0]), "x": np.arange(3.0)})
+    _open(at, path)
+    assert _notices(at)[0].startswith("Cut 1 was removed when")
+    at.selectbox(key="x_branch").select("x").run()
+    at.button(key="plot_make").click().run()
+    assert at.session_state["plot_result"]["summary"].iloc[0]["n"] == 3
+
+
+def test_the_first_message_is_kept_when_more_files_are_opened(tmp_path) -> None:
+    at = _app(_write(tmp_path / "a.root", FIRST))
+    _add_cut(at, "plot", "MET_pt")
+    _open(at, _write(tmp_path / "b.root", ("pt", "other")))
+    message = _notices(at)
+    for path in (_write(tmp_path / "c.root", ("third",)), tmp_path / "a.root"):
+        _open(at, path)
+        assert _notices(at) == message
+
+
+BADGES = "  [scalar] [float32]"
+
+
+def _run_with_labels(at: AppTest, monkeypatch, labels: dict[str, str]) -> None:
+    """Run the app as if a browser had sent these labels, which AppTest cannot do."""
+
+    def replace_labels(context) -> None:
+        st.session_state.update(labels)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app_main, "invalidate_data_results", replace_labels)
+        at.run()
+    assert not at.exception
+
+
+def test_an_old_label_from_the_browser_keeps_the_selection(tmp_path, monkeypatch) -> None:
+    at = _app(_write(tmp_path / "a.root", FIRST))
+    _add_cut(at, "plot", "MET_pt")
+    at.checkbox(key="plot_use_weights").check().run()
+    keys = ("x_branch", "plot_cut_0_branch", "plot_weight_branch", "event_x_branch")
+    _run_with_labels(at, monkeypatch, dict.fromkeys(keys, f"MET_pt{BADGES}"))
+    assert [at.selectbox(key=key).value for key in keys] == ["MET_pt"] * 4
+    assert at.text_input(key="plot_cut_0_min").value == "10"
+    assert at.checkbox(key="plot_use_weights").value is True
+    assert _notices(at) == []
+
+
+def test_an_old_label_of_a_missing_branch_is_shown_as_its_name(tmp_path, monkeypatch) -> None:
+    at = _app(_write(tmp_path / "a.root", FIRST))
+    _add_cut(at, "plot", "pt")
+    at.checkbox(key="plot_use_weights").check().run()
+    keys = ("plot_cut_0_branch", "plot_weight_branch")
+    _run_with_labels(at, monkeypatch, dict.fromkeys(keys, f"gone{BADGES}"))
+    assert len(_notices(at)) == 2
+    assert all("the branch `gone`." in notice for notice in _notices(at))
+
+
+def _field(name: str, **metadata) -> FieldInfo:
+    return FieldInfo(name, "", "", "", name, **metadata)
+
+
+def test_field_names_are_recovered_from_all_labels() -> None:
+    fields = [
+        _field("a", structure="scalar", dtype="float64"),
+        _field("b", structure="regular", dtype="int32", fixed_shape=(3, 4)),
+        _field("c.d", structure="nested/record", dtype="record"),
+        _field("e", structure="jagged", dtype="unknown"),
+        _field("f", structure="unknown", dtype="complex128"),
+    ]
+    for name, label in field_option_labels(fields).items():
+        assert label != name
+        assert field_of_label(label) == name
+    for text in ("pt", "pt [GeV]", "pt  [GeV]", "[scalar]"):
+        assert field_of_label(text) == text
