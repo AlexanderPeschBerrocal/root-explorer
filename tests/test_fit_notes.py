@@ -278,3 +278,26 @@ def test_a_narrow_peak_can_start_at_zero(model, bins, width, starts) -> None:
     result = _fit(model, histogram, initial_values=starts, bounds=bounds)
     assert result.statistic == pytest.approx(_fit(model, histogram).statistic, rel=1e-3)
     assert result.parameters["sigma"] == pytest.approx(width, rel=0.1)
+
+
+@pytest.mark.parametrize(
+    ("use_variances", "starts"),
+    [
+        (False, {"A": 500, "mu": 4.5, "sigma": 0.3, "B": 3000, "tau": 5}),
+        (True, {"A": 500, "mu": 4.5, "sigma": 0.2, "B": 5000, "tau": 8}),
+    ],
+)
+def test_good_starts_find_a_small_peak_on_a_large_background(use_variances, starts) -> None:
+    rng = np.random.default_rng(1)
+    histogram = hist.Hist(hist.axis.Regular(100, 0, 10), storage=hist.storage.Weight())
+    histogram.fill(rng.exponential(4, 20_000))
+    histogram.fill(rng.normal(5, 0.3, 600))
+    result = _fit(
+        "Custom expression",
+        histogram,
+        expression="A * exp(-0.5 * ((x - mu) / sigma)**2) + B * exp(-x / tau)",
+        use_variances=use_variances,
+        initial_values=starts,
+    )
+    assert result.parameters["mu"] == pytest.approx(5, abs=0.1)
+    assert result.parameters["A"] == pytest.approx(850, rel=0.1)
