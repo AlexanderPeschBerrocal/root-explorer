@@ -1505,7 +1505,7 @@ requires-dist = [
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "plotly", specifier = ">=6.0.1" },
     { name = "scipy", specifier = ">=1.15.3" },
-    { name = "streamlit", specifier = ">=1.62,<1.69" },
+    { name = "streamlit", specifier = ">=1.64,<1.69" },
     { name = "uproot", specifier = ">=5.7.6" },
 ]
 provides-extras = ["xrootd"]
