@@ -240,7 +240,8 @@ def test_cut_caption_names_the_nth_index(events_path) -> None:
     at.selectbox(key="plot_cut_0_branch").select("Muon_pt").run()
     at.number_input(key="plot_cut_0_index").set_value(1).run()
     assert any(
-        caption.value == "Events with fewer than 2 objects have no value, so they fail this cut."
+        caption.value == "Events without an object at index 1, or with a missing value there, "
+        "have no value, so they fail this cut."
         for caption in at.caption
     )
 

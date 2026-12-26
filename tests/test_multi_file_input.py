@@ -553,6 +553,17 @@ def test_containers_name_the_files_that_lack_them(tmp_path) -> None:
     assert container.problems == ("RNTuple in `b.root`", "missing in `c.root`")
 
 
+def test_the_container_list_follows_a_replaced_file(tmp_path) -> None:
+    for name in ("a.root", "b.root"):
+        _write(tmp_path / name, {"x": np.ones(2)})
+    paths = _resolve(str(tmp_path))
+    (container,) = root_io.get_container_availability(paths)
+    assert container.problems == ()
+    _generate_object_only_root(tmp_path / "b.root")
+    (container,) = root_io.get_container_availability(paths)
+    assert container.problems == ("missing in `b.root`",)
+
+
 def test_app_refuses_a_container_that_is_missing_in_a_file(tmp_path) -> None:
     _write(tmp_path / "a.root", {"x": np.ones(2)})
     _generate_object_only_root(tmp_path / "b.root")
@@ -714,20 +725,35 @@ def test_read_range_note_counts_the_covered_files(tree_directory, start, stop, c
     assert f"The read range covers {covered} of 3 files." in _texts(at.caption)
 
 
-def test_app_survives_a_file_that_vanishes_during_a_run(tree_directory, monkeypatch) -> None:
+def _delete_after_reading_the_fields(monkeypatch, file: Path) -> None:
     from root_explorer.app import input as app_input
 
     read_info = app_input.get_field_info
 
-    def vanishing(paths, name):
-        info = read_info(paths, name)
-        (tree_directory / "part_1.root").unlink()
+    def vanishing(paths, container):
+        info = read_info(paths, container)
+        file.unlink(missing_ok=True)
         return info
 
     monkeypatch.setattr(app_input, "get_field_info", vanishing)
+
+
+@pytest.mark.parametrize("name", ["part_0.root", "part_1.root"])
+def test_app_survives_a_file_that_vanishes_during_a_run(tree_directory, monkeypatch, name) -> None:
+    _delete_after_reading_the_fields(monkeypatch, tree_directory / name)
     at = _app(tree_directory)
     assert not at.exception
-    assert "part_1.root" in _texts(at.error)
+    assert name in _texts(at.sidebar.error)
+    # The object browser shows the first file.
+    message = f"Source is not available: `{tree_directory / name}`"
+    assert (message in _texts(at.main.error)) == (name == "part_0.root")
+
+
+def test_app_survives_a_single_file_that_vanishes_during_a_run(root_path, monkeypatch) -> None:
+    _delete_after_reading_the_fields(monkeypatch, root_path)
+    at = _app(root_path)
+    assert not at.exception
+    assert f"Source is not available: `{root_path}`" in _texts(at.main.error)
 
 
 def test_a_single_match_behaves_like_the_file(root_path) -> None:
@@ -743,6 +769,41 @@ def test_app_explains_a_pattern_without_matches(tmp_path) -> None:
 
 
 # --- Export -------------------------------------------------------------------------------
+
+
+def _run_exported_script(code: str, folder: Path) -> np.ndarray:
+    """Run the script in a new process and return the bin contents it draws."""
+    script = folder / "plot.py"
+    check = (
+        "\nimport numpy as np\n"
+        "np.save('heights.npy', [p.get_height() for p in plt.gcf().axes[0].patches])\n"
+    )
+    script.write_text(code + check)
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=folder,
+        env={**os.environ, "MPLBACKEND": "Agg"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return np.load(folder / "heights.npy")
+
+
+def test_exported_script_opens_only_the_files_it_needs(tree_directory, tmp_path) -> None:
+    at = _app(tree_directory)
+    next(item for item in at.number_input if item.label == "entry stop").set_value(5).run()
+    at.selectbox(key="x_branch").select("Muon_pt").run()
+    at.button(key="plot_make").click().run()
+    expected = ak.count(_expected(tree_directory, "Muon_pt")[:5])
+    # The first five entries are all in the first file.
+    (tree_directory / "part_1.root").unlink()
+    (tree_directory / "part_2.root").unlink()
+    heights = _run_exported_script(at.session_state["plot_result"]["code"], tmp_path)
+    assert heights.sum() == expected > 0
+    plt.close("all")
 
 
 # The three files hold the entries 0-11, 12-18 and 19-38.
@@ -762,22 +823,5 @@ def test_exported_script_reads_all_files_without_root_explorer(
     figure = at.session_state["plot_result"]["figure"]
     heights = [patch.get_height() for patch in figure.axes[0].patches]
     assert sum(heights) == ak.count(_expected(tree_directory, "Muon_pt")[start:stop])
-
-    script = tmp_path / "plot.py"
-    check = (
-        "\nimport numpy as np\n"
-        "np.save('heights.npy', [p.get_height() for p in plt.gcf().axes[0].patches])\n"
-    )
-    script.write_text(code + check)
-    result = subprocess.run(
-        [sys.executable, str(script)],
-        cwd=tmp_path,
-        env={**os.environ, "MPLBACKEND": "Agg"},
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    np.testing.assert_allclose(np.load(tmp_path / "heights.npy"), heights)
+    np.testing.assert_allclose(_run_exported_script(code, tmp_path), heights)
     plt.close("all")

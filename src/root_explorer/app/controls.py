@@ -437,7 +437,10 @@ def empty_collection_caption(
     if is_scalar and (spec.mode != "nth" or spec.index == 0):
         return
     if spec.mode == "nth":
-        missing = f"Events with fewer than {spec.index + 1} objects have no value"
+        missing = (
+            f"Events without an object at index {spec.index}, or with a missing value there, "
+            "have no value"
+        )
     else:
         missing = f"Events without any value in the collection have no {spec.mode}"
     effect = "their objects are not plotted" if role == "colour" else "they fail this cut"
