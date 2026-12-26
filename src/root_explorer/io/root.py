@@ -859,6 +859,16 @@ def _dataset_position(paths: tuple[str, ...], path: str, offset: int) -> Iterato
         ) from exc.__cause__
 
 
+def _require_entries(values: ak.Array, expected: int) -> None:
+    """Refuse a read of the wrong length, whose values would be paired with the wrong entries."""
+
+    if len(values) != expected:
+        raise ValueError(
+            f"{len(values):,} instead of {expected:,} entries were found. The branch and "
+            "its tree have different lengths, or the file changed during the read."
+        )
+
+
 def _read_field_of_files(
     paths: tuple[str, ...],
     container_name: str,
@@ -879,20 +889,13 @@ def _read_field_of_files(
         if start < stop:
             with _dataset_position(paths, path, offset):
                 part = read_field_uncached(path, container_name, field_name, start, stop)
-                if len(part) != stop - start:
+                try:
                     # Otherwise the entries of all later files would silently move up.
-                    shortage = ValueError(
-                        f"only {len(part):,} of {stop - start:,} entries were found. The branch "
-                        "is shorter than its tree, or the file changed during the read."
-                    )
+                    _require_entries(part, stop - start)
+                except ValueError as exc:
                     raise _field_read_error(
-                        path,
-                        container_name,
-                        None,
-                        field_name,
-                        _entry_range(start, stop),
-                        shortage,
-                    ) from shortage
+                        path, container_name, None, field_name, _entry_range(start, stop), exc
+                    ) from exc
                 parts.append(part)
         offset += count
         if entry_stop is not None and offset > 0 and offset >= entry_stop:
@@ -921,6 +924,10 @@ def read_field_uncached(
             arr: ak.Array = container[field_name].array(
                 library="ak", entry_start=entry_start, entry_stop=entry_stop
             )
+            # uproot returns fewer entries without an error if a branch ends early. A
+            # single value would then be used for every event, for example as weight.
+            start, stop, _ = slice(entry_start, entry_stop).indices(int(container.num_entries))
+            _require_entries(arr, max(stop - start, 0))
     except Exception as exc:
         raise _field_read_error(
             path,
@@ -1062,8 +1069,9 @@ def choose_default(options: Sequence[str], preferred: Sequence[str]) -> int:
     An exact name wins, then the member name of a collection (``pt`` matches
     ``Muon_pt``), then a name containing the preferred one. Within each step the
     order of ``preferred`` decides. One-letter names such as ``E`` or ``x`` are part
-    of almost any name, so they never match by containment. Without any match, the
-    first option is selected.
+    of almost any name, so instead of containment they only match a separate last
+    letter, as in ``posX`` or ``Hit_pos_x``. Without any match, the first option is
+    selected.
     """
 
     for item in preferred:
@@ -1074,9 +1082,13 @@ def choose_default(options: Sequence[str], preferred: Sequence[str]) -> int:
         if item.casefold() in members:
             return members.index(item.casefold())
     for item in preferred:
-        if len(item) < 2:
-            continue
         for i, option in enumerate(options):
-            if item.casefold() in option.casefold():
+            if len(item) == 1:
+                matches = option.endswith(f"_{item.lower()}") or bool(
+                    re.search(rf"[a-z0-9_]{re.escape(item.upper())}$", option)
+                )
+            else:
+                matches = item.casefold() in option.casefold()
+            if matches:
                 return i
     return 0

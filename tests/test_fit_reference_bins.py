@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import hist
 import numpy as np
 import pytest
@@ -119,6 +121,21 @@ def test_model_function_is_described_for_every_built_in_model() -> None:
     assert "Model function: A * exp(k * (x - x0)) with x0 = 5" in "\n".join(
         fit_summary_lines(exponential)
     )
+    shifted = replace(exponential, reference_x=1000000.5)
+    assert "with x0 = 1000000.5, the centre" in fit_model_formula(shifted)
+    assert "with x0 = 0.3, the centre" in fit_model_formula(
+        replace(exponential, reference_x=0.1 + 0.2)
+    )
+    precise = replace(
+        exponential,
+        parameters={"A": 1000000.5, "k": 1 / 3},
+        uncertainties={"A": 0.2, "k": 0.1},
+        fit_range=(1000000.0, 1000001.0),
+    )
+    lines = fit_summary_lines(precise)
+    assert "Fit range: [1000000, 1000001]" in lines
+    assert "A = 1000000.5 +/- 0.2" in lines
+    assert "k = 0.333333 +/- 0.1" in lines
     for model in ("Gaussian", "Crystal Ball", "Double-sided Crystal Ball"):
         result = fit_histogram_1d(histogram, FitConfig(model))
         assert fit_model_formula(result).startswith("A * exp(-0.5 * ")
