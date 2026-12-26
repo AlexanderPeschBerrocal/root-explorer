@@ -11,6 +11,7 @@ coordinates and bounding boxes rather than triangle order.
 from __future__ import annotations
 
 import math
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -717,6 +718,61 @@ def test_references_resolve_from_every_define_block(tmp_path):
     )
     scene = _scene(tmp_path, text)
     np.testing.assert_allclose(_bbox(_vertices(scene)), [18, -1, -3, 22, 1, 3], atol=ATOL)
+
+
+@pytest.mark.parametrize(
+    "crafted",
+    ["<!ENTITY" + " " * 60_000, "<!ENTITY %" + " " * 60_000, "<!-- " * 60_000],
+    ids=["spaces", "percent", "comments"],
+)
+def test_the_reason_of_a_parse_error_is_found_quickly_in_crafted_files(tmp_path, crafted) -> None:
+    # For spaces and comments, the search time grew with the square of the length: here
+    # to more than ten seconds.
+    text = _single('<box name="shape" x="&w;" y="2" z="2"/>') + crafted
+    start = time.monotonic()
+    with pytest.raises(ET.ParseError, match="undefined entity"):
+        _scene(tmp_path, text)
+    assert time.monotonic() - start < 3
+
+
+def test_a_comment_that_ends_like_a_start_does_not_hide_an_external_entity(tmp_path) -> None:
+    text = _single("&solids;").replace(
+        '<?xml version="1.0"?>',
+        '<?xml version="1.0"?>\n<!DOCTYPE gdml [<!-- old <!-->'
+        '<!ENTITY solids SYSTEM "solids.xml">]>',
+    )
+    with pytest.raises(ValueError, match="include other files via XML entities"):
+        _scene(tmp_path, text)
+
+
+def test_commented_out_external_entities_are_ignored(tmp_path) -> None:
+    text = _single("&solids;").replace(
+        '<?xml version="1.0"?>',
+        '<?xml version="1.0"?>\n<!DOCTYPE gdml [<!-- old\n'
+        '<!ENTITY solids SYSTEM "solids.xml">\n-->]>',
+    )
+    with pytest.raises(ET.ParseError, match="undefined entity"):
+        _scene(tmp_path, text)
+
+
+def test_external_entities_with_line_breaks_are_explained(tmp_path) -> None:
+    text = _single("&solids;").replace(
+        '<?xml version="1.0"?>',
+        '<?xml version="1.0"?>\n<!DOCTYPE gdml [<!ENTITY\n  solids\n  SYSTEM "solids.xml">]>',
+    )
+    with pytest.raises(ValueError, match="include other files via XML entities"):
+        _scene(tmp_path, text)
+
+
+def test_external_parameter_entities_are_explained(tmp_path) -> None:
+    text = _single("&solids;").replace(
+        '<?xml version="1.0"?>',
+        '<?xml version="1.0"?>\n<!-- parts -->\n<!DOCTYPE gdml [\n'
+        '<!ENTITY % parts PUBLIC "parts" "parts.xml">\n]>',
+    )
+    with pytest.raises((ValueError, ET.ParseError)) as error:
+        _scene(tmp_path, text)
+    assert "include other files via XML entities" in str(error.value)
 
 
 def test_commented_out_external_entity_does_not_explain_another_parse_error(tmp_path) -> None:
