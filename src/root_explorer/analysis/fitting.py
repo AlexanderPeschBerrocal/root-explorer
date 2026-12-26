@@ -329,6 +329,37 @@ def _peak_position_and_width(
     return float(centers[peak]), max(full_width, float(widths[peak])) / 2.355
 
 
+def _exponential_start(
+    bin_edges: np.ndarray, values: np.ndarray, sigma: np.ndarray
+) -> tuple[float, float, float]:
+    """Return where the data constrain an exponential most, and A and k there.
+
+    The squares of the bin contents in units of their errors are the weights of the
+    bins in the fit, so empty bins and single outliers hardly count.
+    """
+    centers = 0.5 * (bin_edges[:, 0] + bin_edges[:, 1])
+    significance = values / sigma
+    largest = float(np.max(np.abs(significance)))
+    if not np.isfinite(largest) or largest <= 0:
+        position = float((bin_edges[0, 0] + bin_edges[-1, 1]) / 2)
+        guess = _initial_guess("Exponential", bin_edges, values, x0=position)
+        return position, guess["A"], guess["k"]
+    weights = np.abs(significance) / largest
+    position = float(np.average(centers, weights=weights**2))
+    guess = _initial_guess("Exponential", bin_edges, values, x0=position)
+    density = values / (bin_edges[:, 1] - bin_edges[:, 0])
+    used = density > 0
+    if np.count_nonzero(used) >= 2:
+        with suppress(ValueError, np.linalg.LinAlgError):
+            k, logarithm = np.polyfit(
+                centers[used] - position, np.log(density[used]), 1, w=weights[used]
+            )
+            amplitude = float(np.exp(logarithm))
+            if np.isfinite(k) and np.isfinite(amplitude) and amplitude > 0:
+                return position, amplitude, float(k)
+    return position, guess["A"], guess["k"]
+
+
 def _custom_shape_guesses(
     roles: dict[str, str],
     limits: dict[str, tuple[float, float]],
@@ -552,6 +583,8 @@ def fit_histogram_1d(
     # select the same bins must give the same parameters, and a typed range beyond
     # the histogram must not move the reference point far from the data (#192).
     x0 = float((fit_left[0] + fit_right[-1]) / 2)
+    # Position at which predict() takes the amplitude of an exponential.
+    amplitude_x = x0
     sigma = np.sqrt(bin_variances[indices])
     predict: Callable[[dict[str, float]], np.ndarray]
     if expression is not None:
@@ -560,7 +593,7 @@ def fit_histogram_1d(
 
         def predict(parameters: dict[str, float]) -> np.ndarray:
             return _exponential_bin_integrals(
-                fit_left, fit_right, parameters["A"], parameters["k"], x0
+                fit_left, fit_right, parameters["A"], parameters["k"], amplitude_x
             )
 
     else:
@@ -777,10 +810,59 @@ def fit_histogram_1d(
         if np.all(np.isfinite(attempt.values)):
             attempts.append(attempt)
 
-    # The starts share the step limit of a single fit.
     max_steps = 3000
-    for start, natural_scales in starts:
-        run(start, natural_scales, max_steps // len(starts))
+    # Factor from the solved amplitude of an exponential to A at the centre, and the
+    # derivative of that amplitude with respect to k.
+    to_centre: tuple[float, float] | None = None
+    if config.model == "Exponential":
+        # At the centre of a long range, the curve can be many orders of magnitude below
+        # the data. A is then too small to be resolved, and the fit stopped at a wrong
+        # slope (#266). Solve with the amplitude where the data are, and convert it.
+        centre_limits = low_array, high_array
+        sign = 1.0
+        if low_array[0] < 0 and np.sum(np.sign(selected_values) * selected_values**2) < 0:
+            sign = -1.0
+        amplitude_x, amplitude, slope = _exponential_start(fit_edges, sign * selected_values, sigma)
+        amplitude *= sign
+        shift = x0 - amplitude_x
+        slope = float(start_values({"A": 1.0, "k": slope})[1])
+        if "A" in initial_values and "k" in initial_values:
+            with np.errstate(over="ignore"):
+                entered = float(start[0] * np.exp(-slope * shift))
+            amplitude = entered if np.isfinite(entered) and entered != 0 else amplitude
+        elif "A" in initial_values and shift != 0 and start[0] / amplitude > 0:
+            # The slope that leads from the data to the entered value at the centre.
+            slope = float(np.log(start[0] / amplitude) / shift)
+            slope = float(start_values({"A": 1.0, "k": slope})[1])
+        # Only the sign of A can be limited here: other bounds apply at the centre.
+        low_array = np.array([0.0 if low_array[0] >= 0 else -np.inf, low_array[1]])
+        high_array = np.array([0.0 if high_array[0] <= 0 else np.inf, high_array[1]])
+        if not low_array[0] < amplitude < high_array[0]:
+            amplitude = -amplitude
+        scales = np.array([abs(amplitude), max(natural[1], abs(slope))])
+        run(np.array([amplitude, slope]), scales, max_steps)
+        if attempts and attempts[0].converged:
+            amplitude, slope = attempts[0].values.tolist()
+            if abs(slope * shift) > 700:
+                return failed(
+                    "The fit range is too long compared with the decay length to calculate A at "
+                    "its centre. Use a shorter range.",
+                    bins_used=len(indices),
+                    bins_excluded=excluded,
+                )
+            factor = float(np.exp(slope * shift))
+            if centre_limits[0][0] <= amplitude * factor <= centre_limits[1][0]:
+                to_centre = factor, amplitude * shift
+            else:
+                # The bounds of A matter, so they must hold during the fit.
+                attempts.clear()
+                amplitude_x = x0
+                low_array, high_array = centre_limits
+                run(start, starts[0][1], max_steps)
+    else:
+        # The starts share the step limit of a single fit.
+        for start, natural_scales in starts:
+            run(start, natural_scales, max_steps // len(starts))
     unfinished = _best_attempt(attempts, converged=False)
     best = _best_attempt(attempts, converged=True)
     if unfinished is not None and len(starts) > 1 and _is_better(unfinished, best):
@@ -802,6 +884,8 @@ def fit_histogram_1d(
     solution, scales, residual_scale = best.solution, best.scales, best.residual_scale
 
     parameters = dict(zip(names, best.values.tolist(), strict=True))
+    if to_centre is not None:
+        parameters["A"] *= to_centre[0]
     statistic = best.statistic
     if not np.isfinite(statistic) or float(np.sum(solution.fun**2)) > 1e150:
         return failed(
@@ -837,8 +921,14 @@ def fit_histogram_1d(
             diagonal = (
                 np.sum((vt / singular_values[:, None]) ** 2, axis=0) / physical_norms**2 * scale
             )
+            if to_centre is not None:
+                roots = vt / singular_values[:, None] / physical_norms
+                diagonal[0] = np.sum((roots[:, 0] + to_centre[1] * roots[:, 1]) ** 2) * scale
             if np.all(np.isfinite(diagonal)) and np.all(diagonal >= 0):
-                uncertainties = dict(zip(parameters, np.sqrt(diagonal).tolist(), strict=True))
+                errors = np.sqrt(diagonal)
+                if to_centre is not None:
+                    errors[0] *= to_centre[0]
+                uncertainties = dict(zip(parameters, errors.tolist(), strict=True))
             else:
                 notes.append("Covariance is singular; uncertainties are unavailable.")
         else:
