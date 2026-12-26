@@ -256,3 +256,25 @@ def test_a_parameter_that_belongs_at_its_bound_is_still_named() -> None:
         bounds={"c": (1000, None)},
     )
     assert "c stopped at its lower bound 1000." in result.message
+
+
+@pytest.mark.parametrize("model", ["Gaussian", "Crystal Ball"])
+@pytest.mark.parametrize(
+    ("bins", "width", "starts"),
+    [
+        (30, 0.2, {"sigma": 0}),
+        (30, 0.5, {"sigma": 0}),
+        (100, 0.2, {"sigma": 0}),
+        (60, 0.15, {"A": 0}),
+        (60, 0.4, {"A": 0}),
+        (60, 0.4, {"A": 1}),
+        (60, 0.4, {"A": 0, "sigma": 0}),
+    ],
+)
+def test_a_narrow_peak_can_start_at_zero(model, bins, width, starts) -> None:
+    histogram = hist.Hist(hist.axis.Regular(bins, 0, 10), storage=hist.storage.Weight())
+    histogram.fill(np.random.default_rng(1).normal(5, width, 20_000))
+    bounds = dict.fromkeys(starts, (0, None))
+    result = _fit(model, histogram, initial_values=starts, bounds=bounds)
+    assert result.statistic == pytest.approx(_fit(model, histogram).statistic, rel=1e-3)
+    assert result.parameters["sigma"] == pytest.approx(width, rel=0.1)

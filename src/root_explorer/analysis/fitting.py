@@ -823,20 +823,31 @@ def fit_histogram_1d(
     def typical_size(name: str, values: dict[str, float]) -> float:
         """Return the size on which a parameter changes the model, also if it is zero."""
         half_range = 0.5 * (fitted_range[1] - fitted_range[0])
-        if expression is None:
+        role = roles.get(name)
+        if expression is None and role != "width":
             return _parameter_scale(name, values[name], fitted_range, custom=False)
-        role = roles[name]
         if role == "linear":
             # The change of the parameter that changes the model by the size of the data.
             norm = np.linalg.norm(linear_column(name, values))
             size = float(np.linalg.norm(selected_values / sigma) / norm)
             if np.isfinite(size) and size > 0:
                 return size
-        if role == "width" or "position" in role:
-            return half_range
         if role == "rate":
             return 1 / half_range
+        if role == "width" or (role is not None and "position" in role):
+            return half_range
         return abs(values[name]) or 1.0
+
+    def natural_scale(name: str, start: dict[str, float], guess: dict[str, float]) -> float:
+        """Return the scale on which the solver varies a parameter."""
+        if roles.get(name) == "linear":
+            # The size of a small start, such as an amplitude of 1 for a peak of height
+            # 10000, would only allow tiny steps.
+            with np.errstate(all="ignore"):
+                size = typical_size(name, {**start, name: guess[name]})
+            if abs(start[name]) < 0.1 * size:
+                return size
+        return _parameter_scale(name, start[name], fitted_range, custom=expression is not None)
 
     def start_values(guess: dict[str, float]) -> np.ndarray:
         """Combine the initial values entered by the user with a guess for the others.
@@ -897,17 +908,19 @@ def fit_histogram_1d(
         typical = dict(zip(free, (data_scale / norms).tolist(), strict=True))
         half_range = 0.5 * (fitted_range[1] - fitted_range[0])
         typical.update({name: half_range for name in shape if "position" in roles[name]})
+        started = dict(zip(names, start.tolist(), strict=True))
         scales = np.array(
-            [
-                typical.get(name) or _parameter_scale(name, value, fitted_range, custom=True)
-                for name, value in zip(names, start, strict=True)
-            ]
+            [typical.get(name) or natural_scale(name, started, guess) for name in names]
         )
         return start, scales
 
     # The fit starts from each of these and keeps the best result.
     starts: list[tuple[np.ndarray, np.ndarray]] = []
-    roles = {} if expression is None else expression_parameter_roles(expression)
+    roles = (
+        {"A": "linear", "sigma": "width"}
+        if expression is None
+        else expression_parameter_roles(expression)
+    )
     guess = dict.fromkeys(names, 1.0)
     if expression is None:
         guess = _initial_guess(config.model, fit_edges, selected_values, x0=x0)
@@ -918,9 +931,12 @@ def fit_histogram_1d(
             if completed is not None:
                 starts.append(completed)
     start = start_values(guess)
+    started = dict(zip(names, start.tolist(), strict=True))
     natural = [
-        _parameter_scale(name, value, fitted_range, custom=expression is not None)
-        for name, value in zip(names, start, strict=True)
+        natural_scale(name, started, guess)
+        if expression is None or name in initial_values
+        else _parameter_scale(name, started[name], fitted_range, custom=True)
+        for name in names
     ]
     starts.append((start, np.array(natural)))
 
