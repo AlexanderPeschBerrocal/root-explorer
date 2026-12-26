@@ -11,6 +11,7 @@ import pytest
 import uproot
 from streamlit.testing.v1 import AppTest
 
+from root_explorer.app.controls import rapidity_default
 from root_explorer.app.main import APP_ICON
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -484,6 +485,39 @@ def test_choosing_rapidity_also_changes_the_branch(tmp_path, mode, prefix) -> No
     assert at.selectbox(key=f"{prefix}_longitudinal_y").value == "rapidity"
     at.selectbox(key=f"{prefix}_longitudinal_kind").select("eta (pseudorapidity)").run()
     assert at.selectbox(key=f"{prefix}_longitudinal_eta").value == "eta"
+
+
+def test_a_missing_rapidity_branch_is_pointed_out(tmp_path) -> None:
+    path = tmp_path / "kinematics.root"
+    fields = ("event", "pt", "eta", "pseudorapidity", "posY")
+    with uproot.recreate(path) as file:
+        file.mktree("Events", dict.fromkeys(fields, np.float64))
+        file["Events"].extend({name: np.ones(2) for name in fields})
+    at = _load_root_file(make_app_test(), path)
+
+    def notes() -> list[str]:
+        return [item.value for item in at.caption if "looks like a rapidity" in item.value]
+
+    at.selectbox(key="x_mode").select("Energy (massless)").run()
+    assert not notes()
+    at.selectbox(key="x_longitudinal_kind").select("y (rapidity)").run()
+    assert not at.exception
+    assert len(notes()) == 1
+    assert at.selectbox(key="x_longitudinal_y").value == "event"
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (["eta", "y", "rapidity"], "rapidity"),
+        (["pseudorapidity", "Jet_y"], "Jet_y"),
+        (["posY", "jetRapidity"], "jetRapidity"),
+        (["energy", "posY", "pseudorapidity"], None),
+    ],
+)
+def test_rapidity_default(options, expected) -> None:
+    index = rapidity_default(options)
+    assert (None if index is None else options[index]) == expected
 
 
 @pytest.mark.parametrize(

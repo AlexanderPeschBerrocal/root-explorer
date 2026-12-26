@@ -860,12 +860,12 @@ def _dataset_position(paths: tuple[str, ...], path: str, offset: int) -> Iterato
 
 
 def _require_entries(values: ak.Array, expected: int) -> None:
-    """Refuse a short read, whose values would be paired with the wrong entries."""
+    """Refuse a read of the wrong length, whose values would be paired with the wrong entries."""
 
     if len(values) != expected:
         raise ValueError(
-            f"only {len(values):,} of {expected:,} entries were found. The branch "
-            "is shorter than its tree, or the file changed during the read."
+            f"{len(values):,} instead of {expected:,} entries were found. The branch and "
+            "its tree have different lengths, or the file changed during the read."
         )
 
 

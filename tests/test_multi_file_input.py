@@ -523,7 +523,7 @@ def test_a_file_with_too_few_entries_does_not_shift_the_others(
     # its tree, which ROOT can write but Uproot cannot, gives the same picture.
     monkeypatch.setattr(root_io, "file_entry_counts", lambda *args: (12, 7, 20))
     _write(Path(paths[index]), _fields(5, 0))
-    message = rf"File `part_{index}\.root`.*only 5 of {(12, 7, 20)[index]} entries were found"
+    message = rf"File `part_{index}\.root`.*5 instead of {(12, 7, 20)[index]} entries were found"
     with pytest.raises(root_io.FieldReadError, match=message):
         root_io.read_field_uncached(paths, "Events", "event", 0, None)
 

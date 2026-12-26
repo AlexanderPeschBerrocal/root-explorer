@@ -11,7 +11,7 @@ import streamlit as st
 from ..analysis.arrays import reduction_can_lack_value
 from ..analysis.precision import is_inexact_integer_bound
 from ..config import DEFAULT_MAX_POINTS
-from ..io.root import choose_default
+from ..io.root import choose_default, split_collection
 from ..models import FieldInfo, VariableSpec
 from ..plotting.plots import (
     DEFAULT_EXPORT_DPI,
@@ -106,6 +106,20 @@ def field_option_labels(field_info: Sequence[FieldInfo]) -> dict[str, str]:
             badges.append(field.dtype)
         labels[field.name] = f"{field.name}  " + " ".join(f"[{badge}]" for badge in badges)
     return labels
+
+
+def rapidity_default(options: Sequence[str]) -> int | None:
+    """Return the index of the branch that is most likely a rapidity, if there is one."""
+
+    candidates = [
+        option
+        for option in options
+        if split_collection(option)[1].casefold() == "y"
+        or ("rapidity" in option.casefold() and "pseudorapidity" not in option.casefold())
+    ]
+    if not candidates:
+        return None
+    return list(options).index(candidates[choose_default(candidates, ["rapidity", "y"])])
 
 
 def variable_selector(
@@ -296,17 +310,21 @@ def variable_selector(
             format_func=longitudinal_labels.__getitem__,
             key=f"{prefix}_longitudinal_kind",
         )
+        longitudinal_default = (
+            choose_default(options, ["eta"])
+            if longitudinal_kind == "eta"
+            else rapidity_default(options)
+        )
         longitudinal = st.selectbox(
             f"{display_prefix}: {longitudinal_kind}",
             options,
-            index=choose_default(
-                options,
-                ["eta"] if longitudinal_kind == "eta" else ["rapidity", "y"],
-            ),
+            index=longitudinal_default or 0,
             format_func=format_field,
             # One key per coordinate: a shared key would keep the eta branch for y.
             key=f"{prefix}_longitudinal_{longitudinal_kind}",
         )
+        if longitudinal_default is None:
+            st.caption("No branch name looks like a rapidity. Check the selected branch.")
         mass = None
         if mode == "energy_massive":
             mass = st.selectbox(

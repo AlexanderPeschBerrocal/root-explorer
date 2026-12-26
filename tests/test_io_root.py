@@ -457,7 +457,7 @@ SHORT_BRANCH_FILE = str(Path(__file__).parent / "data" / "short_branch.root")
 
 @pytest.mark.parametrize("entry_stop", [4, None, 99])
 def test_a_branch_shorter_than_its_tree_is_refused(entry_stop) -> None:
-    message = "Could not read branch `w`.*only 1 of 4 entries were found"
+    message = "Could not read branch `w`.*1 instead of 4 entries were found"
     with pytest.raises(root_io.FieldReadError, match=message):
         root_io.read_field_uncached(SHORT_BRANCH_FILE, "Events", "w", 0, entry_stop)
     complete = root_io.read_field_uncached(SHORT_BRANCH_FILE, "Events", "x", 0, entry_stop)
@@ -467,7 +467,7 @@ def test_a_branch_shorter_than_its_tree_is_refused(entry_stop) -> None:
 
 
 def test_one_stored_weight_is_not_used_for_all_events() -> None:
-    with pytest.raises(root_io.FieldReadError, match="only 1 of 4 entries"):
+    with pytest.raises(root_io.FieldReadError, match="1 instead of 4 entries"):
         histogram_weights_for_values(
             SHORT_BRANCH_FILE, "Events", "w", VariableSpec("branch", "x"), 4, 0, 4, None
         )

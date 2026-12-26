@@ -213,7 +213,7 @@ def fit_summary_lines(result: FitResult) -> list[str]:
     if result.expression is not None:
         lines.append(f"Expression: {result.expression}")
     if result.fit_range is not None:
-        lines.append(f"Fit range: [{result.fit_range[0]:g}, {result.fit_range[1]:g}]")
+        lines.append(f"Fit range: [{result.fit_range[0]:.15g}, {result.fit_range[1]:.15g}]")
     if not result.success:
         lines.append(f"Fit failed: {result.message.strip()}")
         return lines
