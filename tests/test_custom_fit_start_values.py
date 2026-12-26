@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+
 import hist
 import numpy as np
 import pytest
+import uproot
 
 from root_explorer.analysis.fit_expressions import expression_parameter_roles
 from root_explorer.analysis.fitting import FitConfig, fit_histogram_1d
@@ -37,6 +42,8 @@ def _fit(histogram, expression=PREFILLED, **options):
         ("A * exp(-x / τ)", {"A": "linear", "τ": "width"}),
         ("A * x**n", {"A": "linear", "n": "other"}),
         ("a * b * x", {"a": "linear", "b": "rate"}),
+        ("A * exp(-abs(x + m) / s)", {"A": "linear", "m": "negated position", "s": "width"}),
+        ("a * sin(k * x + p)", {"a": "linear", "k": "rate", "p": "other"}),
     ],
 )
 def test_parameter_roles(expression, roles) -> None:
@@ -93,11 +100,82 @@ def test_two_peaks_are_separated() -> None:
     assert positions == pytest.approx([30, 60], abs=0.5)
 
 
-def test_a_sparse_histogram_keeps_the_peak_inside_the_range() -> None:
-    values = np.random.default_rng(3).normal(50, 5, 40)
-    result = _fit(_histogram(values, 100, 0, 100), use_variances=True)
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize(
+    ("argument", "expected"), [("x + m", -40), ("m - x", 40), ("2 * x - m", 80), ("m + 2 * x", -80)]
+)
+def test_the_sign_of_a_position_follows_the_expression(argument, expected, seed) -> None:
+    rng = np.random.default_rng(seed)
+    values = np.concatenate((rng.normal(40, 4, 6000), rng.uniform(0, 100, 14000)))
+    result = _fit(_histogram(values, 100, 0, 100), f"A * exp(-0.5 * (({argument}) / s)**2) + c")
     assert result.success, result.message
-    assert 0 <= result.parameters["mu"] <= 100
+    assert result.parameters["m"] == pytest.approx(expected, rel=0.02)
+
+
+@pytest.mark.parametrize("unit", [1.0, 1e-7])
+def test_a_small_unit_of_x_does_not_hide_a_linear_term(unit) -> None:
+    rng = np.random.default_rng(1)
+    values = np.concatenate((rng.normal(0.6, 0.05, 3000), rng.uniform(0, 1, 7000))) * unit
+    result = _fit(_histogram(values, 100, 0, unit), PREFILLED + " + d * x", use_variances=True)
+    assert result.success, result.message
+    assert result.parameters["mu"] / unit == pytest.approx(0.6, abs=0.01)
+
+
+def test_a_threshold_is_found_from_the_start_at_one() -> None:
+    # The estimates for a peak lead to a worse minimum far above the threshold at 10.
+    rng = np.random.default_rng(1)
+    values = rng.uniform(10, 100, 20000)
+    density = np.sqrt(values - 10) * np.exp(-values / 25)
+    values = values[rng.uniform(size=len(values)) < density / density.max()][:200]
+    result = _fit(
+        _histogram(values, 90, 10, 100), "A * sqrt(abs(x - t)) * exp(-x / u)", use_variances=True
+    )
+    assert result.success, result.message
+    assert result.parameters["t"] == pytest.approx(10, abs=2)
+
+
+@pytest.mark.parametrize(
+    ("argument", "bounds", "expected"),
+    [("x - m", (50.0, None), 70), ("x - m", (None, 50.0), 25), ("x + m", (None, -50.0), -70)],
+)
+def test_bounds_select_the_peak(argument, bounds, expected) -> None:
+    rng = np.random.default_rng(0)
+    values = np.concatenate(
+        (rng.normal(25, 3, 5000), rng.normal(70, 3, 2000), rng.uniform(0, 100, 8000))
+    )
+    expression = f"A * exp(-0.5 * (({argument}) / s)**2) + c"
+    result = _fit(_histogram(values, 100, 0, 100), expression, bounds={"m": bounds})
+    assert result.success, result.message
+    assert result.parameters["m"] == pytest.approx(expected, abs=1)
+
+
+def test_an_exported_script_estimates_the_same_values(tmp_path) -> None:
+    from root_explorer.io.histograms import read_histogram
+    from root_explorer.plotting.histogram_codegen import generate_histogram_plot_code
+    from root_explorer.plotting.histograms import HistogramPlotSpec, fit_persisted_histogram
+
+    path = tmp_path / "peak.root"
+    with uproot.recreate(path) as file:
+        file["h"] = np.histogram(np.random.default_rng(2).normal(50, 5, 5000), 50, (0, 100))
+    config = FitConfig("Custom expression", expression=PREFILLED)
+    spec = HistogramPlotSpec(
+        str(path), "h", {"fig_width": 6.0, "fig_height": 4.0}, {}, fit_config=config
+    )
+    script = tmp_path / "plot.py"
+    script.write_text(generate_histogram_plot_code(spec), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(script)],
+        env={**os.environ, "MPLBACKEND": "Agg", "PYTHONIOENCODING": "utf-8"},
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    fitted = fit_persisted_histogram(read_histogram(str(path), "h"), config)
+    assert fitted.success
+    for name, value in fitted.parameters.items():
+        assert f"{name:<5} = {value:.6g} +/-" in result.stdout
 
 
 def test_entered_initial_values_are_used() -> None:

@@ -243,8 +243,9 @@ By default, custom parameters are unbounded, and the fit tries several initial
 values: estimates based on the histogram and 1 for every parameter. It keeps the
 result that describes the bins best. The estimates depend on how a parameter enters
 the expression: in the example, `mu` is a position on the x axis and `sigma` a width,
-while `A` and `c` are calculated from the bin contents. Values that you enter are
-always used. Supply initial values and bounds if the fit does not converge or
+while `A` and `c` are calculated from the bin contents. If you enter bounds for a
+position, the fit starts at the highest peak between them. Initial values that you
+enter are always used. Supply initial values and bounds if the fit does not converge or
 does not follow the data, for example for oscillating expressions.
 
 Expressions are validated against a restricted syntax tree before evaluation.

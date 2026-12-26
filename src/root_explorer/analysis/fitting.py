@@ -7,6 +7,7 @@ variances such as ROOT's sqrt(N) errors of a persisted histogram without Sumw2.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 
@@ -19,6 +20,7 @@ from .fit_expressions import (
     discover_fit_parameters,
     evaluate_fit_expression,
     expression_parameter_roles,
+    fit_expression_evaluator,
 )
 
 FIT_MODELS: dict[str, tuple[str, ...]] = {
@@ -200,6 +202,27 @@ def _exponential_bin_integrals(
     return np.asarray(amplitude * np.exp(k * (left - x0)) * widths * factor, dtype=float)
 
 
+def _custom_bin_integrator(
+    expression: str, left: np.ndarray, right: np.ndarray
+) -> Callable[[dict[str, float]], np.ndarray]:
+    """Return a function that integrates the expression over each bin by quadrature.
+
+    A fit calls it thousands of times, so everything that does not depend on the
+    parameters is calculated once.
+    """
+    nodes, weights = np.polynomial.legendre.leggauss(32)
+    half = (right - left) / 2
+    evaluate = fit_expression_evaluator(
+        expression, ((left + right) / 2)[:, None] + half[:, None] * nodes[None, :]
+    )
+
+    def integrate(parameters: dict[str, float]) -> np.ndarray:
+        with np.errstate(all="ignore"):
+            return np.asarray(half * np.sum(evaluate(parameters) * weights, axis=1), dtype=float)
+
+    return integrate
+
+
 def model_bin_integrals(
     model: str,
     edges: np.ndarray,
@@ -213,13 +236,7 @@ def model_bin_integrals(
     if model == "Custom expression":
         if expression is None:
             raise ValueError("Missing custom fit expression.")
-        # Integrate each original bin independently, including selections with gaps.
-        nodes, weights = np.polynomial.legendre.leggauss(32)
-        mid = (edges[:-1] + edges[1:]) / 2
-        half = (edges[1:] - edges[:-1]) / 2
-        coords = mid[:, None] + half[:, None] * nodes[None, :]
-        values = evaluate_fit_expression(expression, coords, parameters)
-        return np.asarray(half * np.sum(values * weights[None, :], axis=1), dtype=float)
+        return _custom_bin_integrator(expression, edges[:-1], edges[1:])(parameters)
     if model not in FIT_MODELS:
         raise ValueError(f"Unsupported fit model: {model}")
     left, right = edges[:-1], edges[1:]
@@ -288,49 +305,74 @@ def _initial_guess(
     return guessed
 
 
-def _peak_position_and_width(bin_edges: np.ndarray, values: np.ndarray) -> tuple[float, float]:
-    """Estimate the highest peak above a flat background, unlike mean and RMS."""
+def _peak_position_and_width(
+    bin_edges: np.ndarray, values: np.ndarray, low: float = -np.inf, high: float = np.inf
+) -> tuple[float, float]:
+    """Estimate the highest peak between two positions, above a flat background."""
     widths = bin_edges[:, 1] - bin_edges[:, 0]
+    centers = np.mean(bin_edges, axis=1)
     density = values / widths
     if len(density) >= 20:
         # Average neighbours so that a single fluctuation is not taken for the peak.
         density = np.convolve(np.pad(density, 2, mode="edge"), np.full(5, 0.2), mode="valid")
     excess = density - np.percentile(density, 20)
-    peak = int(np.argmax(excess))
-    full_width = float(np.sum(widths[excess > excess[peak] / 2]))
-    # A Gaussian has a full width at half maximum of 2.355 sigma.
-    return float(np.mean(bin_edges[peak])), max(full_width, float(widths[peak])) / 2.355
+    allowed = (centers >= low) & (centers <= high)
+    if not np.any(allowed):
+        allowed[:] = True
+    peak = int(np.argmax(np.where(allowed, excess, -np.inf)))
+    # The full width at half maximum ends at the nearest lower bins on both sides.
+    lower = np.flatnonzero(excess <= excess[peak] / 2)
+    first = int(np.max(lower[lower < peak], initial=-1)) + 1
+    last = int(np.min(lower[lower > peak], initial=len(excess))) - 1
+    full_width = float(np.sum(widths[first : last + 1])) if first <= last else 0.0
+    # It is 2.355 sigma for a Gaussian.
+    return float(centers[peak]), max(full_width, float(widths[peak])) / 2.355
 
 
 def _custom_shape_guesses(
-    roles: dict[str, str], bin_edges: np.ndarray, values: np.ndarray, *, x0: float
+    roles: dict[str, str],
+    limits: dict[str, tuple[float, float]],
+    bin_edges: np.ndarray,
+    values: np.ndarray,
+    *,
+    x0: float,
 ) -> list[dict[str, float]]:
     """Return alternative initial values of the parameters that are not linear.
 
-    The first describes the highest peak, the others the whole distribution. Repeated
-    roles get different values: two equal peaks would stay equal during the fit.
+    The first describes the highest peak, the others the whole distribution. A bounded
+    position starts at the highest peak within its ``limits``. Repeated roles get
+    different values: two equal peaks would stay equal during the fit.
     """
     gaussian = _initial_guess("Gaussian", bin_edges, values, x0=x0)
     peak, peak_width = _peak_position_and_width(bin_edges, values)
-    names = {
-        role: [name for name, item in roles.items() if item == role]
-        for role in ("position", "width", "rate", "other")
-    }
-    n_positions = len(names["position"])
+    signs = {"position": 1.0, "negated position": -1.0}
+    positions = [name for name, role in roles.items() if role in signs]
+    widths = [name for name, role in roles.items() if role == "width"]
+    rates = [name for name, role in roles.items() if role == "rate"]
     spread = [
-        gaussian["mu"] + gaussian["sigma"] * (2 * index - n_positions + 1) / n_positions
-        for index in range(n_positions)
+        gaussian["mu"] + gaussian["sigma"] * (2 * index - len(positions) + 1) / len(positions)
+        for index in range(len(positions))
     ]
+    peaks = [peak, *spread[1:]][: len(positions)]
+    for index, name in enumerate(positions):
+        low, high = sorted(signs[roles[name]] * limit for limit in limits[name])
+        if low > bin_edges[0, 0] or high < bin_edges[-1, 1]:
+            position, width = _peak_position_and_width(bin_edges, values, low, high)
+            peaks[index] = position
+            peak_width = width if index == 0 else peak_width
+            if not low <= spread[index] <= high:
+                spread[index] = position
     guesses: list[dict[str, float]] = []
-    for positions, width, rate in (
-        ([peak, *spread[1:]][:n_positions], peak_width, 1 / gaussian["sigma"]),
+    for places, width, rate in (
+        (peaks, peak_width, 1 / gaussian["sigma"]),
         (spread, gaussian["sigma"], -1 / gaussian["sigma"]),
         (spread, peak_width, 1 / gaussian["sigma"]),
     ):
-        guess = dict.fromkeys(names["other"], 1.0)
-        guess.update(zip(names["position"], positions, strict=True))
-        guess.update({name: width * (i + 1) for i, name in enumerate(names["width"])})
-        guess.update({name: rate / (i + 1) for i, name in enumerate(names["rate"])})
+        guess = {name: 1.0 for name, role in roles.items() if role == "other"}
+        for name, place in zip(positions, places, strict=True):
+            guess[name] = signs[roles[name]] * place
+        guess.update({name: width * (i + 1) for i, name in enumerate(widths)})
+        guess.update({name: rate / (i + 1) for i, name in enumerate(rates)})
         if guess not in guesses:
             guesses.append(guess)
     return guesses
@@ -481,33 +523,31 @@ def fit_histogram_1d(
     # the histogram must not move the reference point far from the data (#192).
     x0 = float((fit_left[0] + fit_right[-1]) / 2)
     sigma = np.sqrt(bin_variances[indices])
-    intervals, interval_step = np.append(fit_left, fit_right[-1]), 1
-    if np.any(fit_right[:-1] != fit_left[1:]):
-        # Every second interval is a selected bin, the others are gaps left by excluded bins.
-        intervals, interval_step = fit_edges.ravel(), 2
+    predict: Callable[[dict[str, float]], np.ndarray]
+    if expression is not None:
+        predict = _custom_bin_integrator(expression, fit_left, fit_right)
+    elif config.model == "Exponential":
+
+        def predict(parameters: dict[str, float]) -> np.ndarray:
+            return _exponential_bin_integrals(
+                fit_left, fit_right, parameters["A"], parameters["k"], x0
+            )
+
+    else:
+        intervals, step = np.append(fit_left, fit_right[-1]), 1
+        if np.any(fit_right[:-1] != fit_left[1:]):
+            # Every second interval is a selected bin, the others are the gaps that
+            # excluded bins leave.
+            intervals, step = fit_edges.ravel(), 2
+
+        def predict(parameters: dict[str, float]) -> np.ndarray:
+            return model_bin_integrals(config.model, intervals, parameters, x0=x0)[::step]
 
     def residual(params: np.ndarray) -> np.ndarray:
-        params_dict = dict(zip(names, params, strict=True))
-        if config.model == "Exponential":
-            predictions = _exponential_bin_integrals(
-                fit_left, fit_right, params_dict["A"], params_dict["k"], x0
-            )
-        else:
-            predictions = model_bin_integrals(
-                config.model, intervals, params_dict, x0=x0, expression=expression
-            )[::interval_step]
+        predictions = predict(dict(zip(names, params, strict=True)))
         return np.asarray((predictions - selected_values) / sigma, dtype=float)
 
-    # The fit starts from each of these and keeps the best result.
-    guess_sets: list[dict[str, float]] = []
-    roles: dict[str, str] = {}
-    if expression is None:
-        guess_sets.append(_initial_guess(config.model, fit_edges, selected_values, x0=x0))
-    else:
-        roles = expression_parameter_roles(expression)
-        if set(names) - set(config.initial_values or {}):
-            guess_sets.extend(_custom_shape_guesses(roles, fit_edges, selected_values, x0=x0))
-        guess_sets.append(dict.fromkeys(names, 1.0))
+    initial_values = config.initial_values or {}
     allowed = set(names)
     if config.initial_values and not set(config.initial_values).issubset(allowed):
         return failed(
@@ -531,7 +571,7 @@ def fit_histogram_1d(
             override_low, override_high = config.bounds[name]
             low = low if override_low is None else float(override_low)
             high = high if override_high is None else float(override_high)
-        initial = (config.initial_values or {}).get(name)
+        initial = initial_values.get(name)
         if not np.isnan(low) and not np.isnan(high) and low >= high:
             return failed(
                 f"Bounds for {name} are empty: lower {low:g} is not below upper {high:g}. "
@@ -561,7 +601,7 @@ def fit_histogram_1d(
         """Combine the initial values entered by the user with a guess for the others."""
         values = []
         for name, low, high in zip(names, lower_bounds, upper_bounds, strict=True):
-            value = float((config.initial_values or {}).get(name, guess[name]))
+            value = float(initial_values.get(name, guess[name]))
             if value < low or value > high:
                 if np.isfinite(low) and np.isfinite(high):
                     value = (low + high) / 2
@@ -583,13 +623,15 @@ def fit_histogram_1d(
         Returns the start values and the scale of each parameter, or None if the
         model is undefined there.
         """
-        fixed = {**shape, **(config.initial_values or {})}
+        placed = dict(zip(names, start_values({**dict.fromkeys(names, 1.0), **shape}), strict=True))
+        fixed = {name: placed[name] for name in names if name in {*shape, *initial_values}}
         free = [name for name in names if name not in fixed]
-        base = residual(np.array([fixed.get(name, 0.0) for name in names]))
+        # Without the bin contents, which would hide small contributions by rounding.
+        base = predict({**dict.fromkeys(names, 0.0), **fixed}) / sigma
         columns = np.array(
             [
-                residual(np.array([fixed.get(name, float(name == item)) for name in names])) - base
-                for item in free
+                predict({**dict.fromkeys(names, 0.0), **fixed, name: 1.0}) / sigma - base
+                for name in free
             ]
         ).reshape(len(free), len(base))
         if not np.all(np.isfinite(base)) or not np.all(np.isfinite(columns)):
@@ -597,7 +639,8 @@ def fit_histogram_1d(
         norms = np.linalg.norm(columns, axis=1)
         if not np.all(norms > 0):
             return None
-        solution = np.linalg.lstsq((columns / norms[:, None]).T, -base, rcond=None)[0]
+        target = selected_values / sigma - base
+        solution = np.linalg.lstsq((columns / norms[:, None]).T, target, rcond=None)[0]
         guess = {**fixed, **dict(zip(free, (solution / norms).tolist(), strict=True))}
         start = start_values(guess)
         # A linear parameter near zero, such as a small background, still varies on
@@ -605,7 +648,7 @@ def fit_histogram_1d(
         data_scale = float(np.linalg.norm(selected_values / sigma)) or 1.0
         typical = dict(zip(free, (data_scale / norms).tolist(), strict=True))
         half_range = 0.5 * (fitted_range[1] - fitted_range[0])
-        typical.update({name: half_range for name in shape if roles[name] == "position"})
+        typical.update({name: half_range for name in shape if "position" in roles[name]})
         scales = np.array(
             [
                 typical.get(name) or _parameter_scale(name, value, fitted_range, custom=True)
@@ -614,19 +657,25 @@ def fit_histogram_1d(
         )
         return start, scales
 
+    # The fit starts from each of these and keeps the best result.
     starts: list[tuple[np.ndarray, np.ndarray]] = []
-    for guess in guess_sets:
-        if expression is not None and guess is not guess_sets[-1]:
-            completed = complete_custom_guess(guess)
+    roles: dict[str, str] = {}
+    guess = dict.fromkeys(names, 1.0)
+    if expression is None:
+        guess = _initial_guess(config.model, fit_edges, selected_values, x0=x0)
+    elif set(names) - set(initial_values):
+        roles = expression_parameter_roles(expression)
+        limits = dict(zip(names, zip(lower_bounds, upper_bounds, strict=True), strict=True))
+        for shape in _custom_shape_guesses(roles, limits, fit_edges, selected_values, x0=x0):
+            completed = complete_custom_guess(shape)
             if completed is not None:
                 starts.append(completed)
-            continue
-        start = start_values(guess)
-        natural = [
-            _parameter_scale(name, value, fitted_range, custom=expression is not None)
-            for name, value in zip(names, start, strict=True)
-        ]
-        starts.append((start, np.array(natural)))
+    start = start_values(guess)
+    natural = [
+        _parameter_scale(name, value, fitted_range, custom=expression is not None)
+        for name, value in zip(names, start, strict=True)
+    ]
+    starts.append((start, np.array(natural)))
 
     def solve(
         start: np.ndarray, natural_scales: np.ndarray, max_nfev: int
@@ -683,8 +732,7 @@ def fit_histogram_1d(
     failure = ""
     for start, natural_scales in starts:
         try:
-            # Once a fit converged, a start that needs many steps is not worth waiting for.
-            attempt = solve(start, natural_scales, 100 if best_statistic < 1e150 else 3000)
+            attempt = solve(start, natural_scales, 3000 // len(starts))
         except (ValueError, RuntimeError, FloatingPointError, OverflowError, TypeError) as exc:
             failure = failure or f"Fit failed: {exc}"
             continue
@@ -693,12 +741,6 @@ def fit_histogram_1d(
             failure = failure or f"Fit did not converge: {solution.message}"
             continue
         attempt_statistic = residual_scale**2 * float(np.sum(solution.fun**2))
-        # In sparse histograms, a peak far outside the range can fit marginally better.
-        if any(
-            roles.get(name) == "position" and not fitted_range[0] <= value <= fitted_range[1]
-            for name, value in zip(names, values_found, strict=True)
-        ):
-            attempt_statistic *= 2
         # Prefer the earlier start if both reach the same minimum.
         if best is None or attempt_statistic < best_statistic * (1 - 1e-6):
             best, best_statistic = attempt, attempt_statistic
