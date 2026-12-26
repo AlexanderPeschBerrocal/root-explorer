@@ -15,10 +15,14 @@ import pytest
 import uproot
 from matplotlib.colors import to_rgba
 from streamlit.testing.v1 import AppTest
-from uproot.writing.identify import to_TAxis, to_TProfile, to_TProfile2D
+from uproot.writing.identify import to_TAxis, to_TH1x, to_TH2x, to_TProfile, to_TProfile2D
 
 from root_explorer.analysis.fitting import FitConfig
-from root_explorer.io.histograms import UnsupportedHistogramError, read_histogram
+from root_explorer.io.histograms import (
+    UnsupportedHistogramError,
+    histogram_from_object,
+    read_histogram,
+)
 from root_explorer.plotting.histogram_codegen import generate_histogram_plot_code
 from root_explorer.plotting.histograms import (
     HistogramPlotSpec,
@@ -431,6 +435,103 @@ def test_negative_bins_without_sumw2_keep_their_error(tmp_path):
         data, FitConfig("Custom expression", expression="a*x + b", use_variances=True)
     )
     assert (result.bins_used, result.bins_excluded) == (5, 1)
+
+
+def _buffered(first, *, automatic_range=False, classname="TH1D", contents=None):
+    """A histogram as ROOT writes it; ``first`` is the number of unbinned entries."""
+    maximum = 0.0 if automatic_range else 4.0
+    axis = {"fTitle": "", "fNbins": 4, "fXmin": 0.0, "fXmax": maximum}
+    arguments = {
+        "fName": "buffered",
+        "fTitle": "",
+        "data": np.zeros(6) if contents is None else np.array([0.0, *contents, 0.0]),
+        "fXaxis": to_TAxis(fName="xaxis", **axis),
+    }
+    moments = ["fEntries", "fTsumw", "fTsumw2", "fTsumwx", "fTsumwx2"]
+    if classname == "TProfile":
+        moments += ["fTsumwy", "fTsumwy2"]
+        arguments |= {name: np.zeros(6) for name in ("fSumw2", "fBinEntries", "fBinSumw2")}
+        build = to_TProfile
+    elif classname == "TH2D":
+        moments += ["fTsumwy", "fTsumwy2", "fTsumwxy"]
+        arguments |= {"data": np.zeros(36), "fYaxis": to_TAxis(fName="yaxis", **axis)}
+        arguments["fSumw2"] = None
+        build = to_TH2x
+    elif classname == "TProfile2D":
+        moments += ["fTsumwy", "fTsumwy2", "fTsumwxy", "fTsumwz", "fTsumwz2"]
+        arguments |= {"data": np.zeros(36), "fYaxis": to_TAxis(fName="yaxis", **axis)}
+        arguments |= {name: np.zeros(36) for name in ("fSumw2", "fBinEntries", "fBinSumw2")}
+        build = to_TProfile2D
+    else:
+        arguments["fSumw2"] = None
+        build = to_TH1x
+    # Each entry has a weight and its coordinates; big-endian as in the file.
+    values_per_entry = {"TH1D": 2, "TH2D": 3, "TProfile": 3, "TProfile2D": 4}[classname]
+    buffer = np.concatenate(([first], np.ones(100 * values_per_entry))).astype(">f8")
+    return build(
+        **arguments, **dict.fromkeys(moments, 0.0), fBuffer=buffer, fBufferSize=len(buffer)
+    )
+
+
+@pytest.mark.parametrize("automatic_range", [False, True])
+@pytest.mark.parametrize("classname", ["TH1D", "TH2D", "TProfile", "TProfile2D"])
+def test_unbinned_buffered_entries_are_refused(tmp_path, classname, automatic_range):
+    path = tmp_path / "buffered.root"
+    with uproot.recreate(path) as root_file:
+        root_file["h"] = _buffered(100.0, automatic_range=automatic_range, classname=classname)
+    message = f"This {classname} was saved before ROOT filled its 100 buffered entries into bins"
+    with pytest.raises(UnsupportedHistogramError, match=message):
+        read_histogram(str(path), "h")
+
+
+def test_unbinned_entries_are_refused_if_other_entries_are_in_the_bins(tmp_path):
+    # ROOT writes this if SetBuffer is called after some entries were filled.
+    path = tmp_path / "buffered.root"
+    with uproot.recreate(path) as root_file:
+        root_file["h"] = _buffered(50.0, contents=[10.0, 20.0, 30.0, 40.0])
+    with pytest.raises(UnsupportedHistogramError, match=r"50 buffered entries .* are missing"):
+        read_histogram(str(path), "h")
+
+
+@pytest.mark.parametrize("first", [0.0, -100.0])
+def test_a_buffer_without_unbinned_entries_is_accepted(tmp_path, first):
+    # ROOT can keep the buffer with a count of zero or, if it held all entries, a
+    # negative count after filling its entries into bins.
+    path = tmp_path / "buffered.root"
+    contents = [10.0, 20.0, 30.0, 40.0]
+    with uproot.recreate(path) as root_file:
+        root_file["h"] = _buffered(first, contents=contents)
+    assert read_histogram(str(path), "h").histogram.values().tolist() == contents
+
+
+def test_an_object_without_a_buffer_member_is_accepted():
+    histogram = _buffered(100.0, contents=[1.0, 2.0, 3.0, 4.0])
+    for base in histogram.bases:
+        base._members.pop("fBuffer", None)
+    assert histogram.member("fBuffer", none_if_missing=True) is None
+    assert histogram_from_object(histogram).histogram.values().tolist() == [1, 2, 3, 4]
+
+
+def test_the_app_and_the_export_explain_buffered_entries(tmp_path):
+    path = tmp_path / "buffered.root"
+    with uproot.recreate(path) as root_file:
+        root_file["h"] = _buffered(100.0)
+    at = AppTest.from_file(PROJECT_ROOT / "streamlit_app.py", default_timeout=30).run()
+    at.text_input(key="root_path").input(str(path)).run()
+    at.button(key="root_object_open").click().run()
+    assert not at.exception
+    assert any("100 buffered entries" in item.value for item in at.warning)
+    assert "root_histogram_result" not in at.session_state
+
+    spec = HistogramPlotSpec(str(path), "h;1", {"fig_width": 7.0, "fig_height": 5.0}, {})
+    namespace = types.ModuleType("exported_buffer")
+    sys.modules[namespace.__name__] = namespace
+    try:
+        exec(generate_histogram_plot_code(spec), namespace.__dict__)
+        with pytest.raises(ValueError, match="100 buffered entries"):
+            namespace.main()
+    finally:
+        sys.modules.pop(namespace.__name__, None)
 
 
 @pytest.mark.parametrize(
