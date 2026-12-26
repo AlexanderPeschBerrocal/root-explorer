@@ -42,16 +42,26 @@ def _refuse_root_function(name: str) -> None:
         "gausn": "Gaussian",
         "expo": "Exponential",
         "crystalball": "Crystal Ball",
+        "crystalballn": "Crystal Ball",
+    }
+    examples = {
+        "pol": "a + b * x",
+        "cheb": "a + b * x",
+        "chebyshev": "a + b * x",
+        "breitwigner": "A / ((x - m)**2 + (g / 2)**2)",
     }
     if name in models:
         raise ValueError(
             f"The ROOT function {name!r} is not available here. "
             f"Choose the fit model {models[name]!r} instead."
         )
-    if name in ("landau", "breitwigner") or re.fullmatch(r"(pol|cheb)\d+", name):
+    if name in ("landau", "landaun"):
+        raise ValueError(f"The ROOT function {name!r} is not available here.")
+    match = re.fullmatch(r"(?:(pol|cheb|chebyshev)\d+|(breitwigner))", name)
+    if match:
         raise ValueError(
             f"The ROOT function {name!r} is not available here. "
-            "Write it as a formula, for example a + b * x."
+            f"Write it as a formula, for example {examples[match[1] or match[2]]}."
         )
 
 

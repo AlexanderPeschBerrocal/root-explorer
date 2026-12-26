@@ -813,25 +813,60 @@ def fit_histogram_1d(
     high_array = np.asarray(upper_bounds, dtype=float)
     fitted_range = (float(fit_left[0]), float(fit_right[-1]))
 
+    def linear_column(name: str, values: dict[str, float]) -> np.ndarray:
+        """Return the change of the residuals when a linear parameter grows by 1."""
+        # It does not depend on the other linear parameters. At their actual values,
+        # which can be large, the change could be lost by rounding.
+        zero = {n: 0.0 if role == "linear" else values[n] for n, role in roles.items()}
+        return np.asarray((predict({**zero, name: 1.0}) - predict(zero)) / sigma, dtype=float)
+
+    def typical_size(name: str, values: dict[str, float]) -> float:
+        """Return the size on which a parameter changes the model, also if it is zero."""
+        half_range = 0.5 * (fitted_range[1] - fitted_range[0])
+        if expression is None:
+            return _parameter_scale(name, values[name], fitted_range, custom=False)
+        role = roles[name]
+        if role == "linear":
+            # The change of the parameter that changes the model by the size of the data.
+            norm = np.linalg.norm(linear_column(name, values))
+            size = float(np.linalg.norm(selected_values / sigma) / norm)
+            if np.isfinite(size) and size > 0:
+                return size
+        if role == "width" or "position" in role:
+            return half_range
+        if role == "rate":
+            return 1 / half_range
+        return abs(values[name]) or 1.0
+
     def start_values(guess: dict[str, float]) -> np.ndarray:
-        """Combine the initial values entered by the user with a guess for the others."""
-        values = []
-        for name, low, high in zip(names, lower_bounds, upper_bounds, strict=True):
-            value = float(initial_values.get(name, guess[name]))
-            if value < low or value > high:
-                if np.isfinite(low) and np.isfinite(high):
+        """Combine the initial values entered by the user with a guess for the others.
+
+        The solver hardly moves a parameter that starts at one of its bounds, even if
+        the best value is far away. Such a start is moved inside by a small step.
+        """
+        values = {name: float(initial_values.get(name, guess[name])) for name in names}
+        placed = dict(values)
+        limits = dict(zip(names, zip(lower_bounds, upper_bounds, strict=True), strict=True))
+        # The size of a linear parameter depends on the others, so these come first.
+        for name in sorted(names, key=lambda name: roles.get(name) == "linear"):
+            value = values[name]
+            low, high = limits[name]
+            if not np.isfinite(low) and not np.isfinite(high):
+                continue
+            with np.errstate(all="ignore"):
+                size = typical_size(name, {**placed, name: guess[name]})
+            # A width far below the bin width would only describe one bin.
+            step = (0.1 if roles.get(name) == "width" else 0.01) * size
+            if np.isfinite(low) and np.isfinite(high):
+                if value < low or value > high:
                     value = (low + high) / 2
-                elif np.isfinite(low):
-                    value = low + max(1e-3, abs(low) * 0.01)
-                else:
-                    value = high - max(1e-3, abs(high) * 0.01)
-            # scipy.optimize.least_squares requires strict interior for typical models.
-            if value == low:
-                value = float(np.nextafter(low, np.inf))
-            if value == high:
-                value = float(np.nextafter(high, -np.inf))
-            values.append(value)
-        return np.asarray(values, dtype=float)
+                step = min(step, (high - low) / 4)
+            if value - low < 1e-4 * step:
+                value = max(low + step, float(np.nextafter(low, np.inf)))
+            elif high - value < 1e-4 * step:
+                value = min(high - step, float(np.nextafter(high, -np.inf)))
+            placed[name] = value
+        return np.array([placed[name] for name in names], dtype=float)
 
     def complete_custom_guess(shape: dict[str, float]) -> tuple[np.ndarray, np.ndarray] | None:
         """Calculate the linear parameters for given values of the others.
@@ -844,12 +879,9 @@ def fit_histogram_1d(
         free = [name for name in names if name not in fixed]
         # Without the bin contents, which would hide small contributions by rounding.
         base = predict({**dict.fromkeys(names, 0.0), **fixed}) / sigma
-        columns = np.array(
-            [
-                predict({**dict.fromkeys(names, 0.0), **fixed, name: 1.0}) / sigma - base
-                for name in free
-            ]
-        ).reshape(len(free), len(base))
+        columns = np.array([linear_column(name, placed) for name in free]).reshape(
+            len(free), len(base)
+        )
         if not np.all(np.isfinite(base)) or not np.all(np.isfinite(columns)):
             return None
         norms = np.linalg.norm(columns, axis=1)
@@ -875,12 +907,11 @@ def fit_histogram_1d(
 
     # The fit starts from each of these and keeps the best result.
     starts: list[tuple[np.ndarray, np.ndarray]] = []
-    roles: dict[str, str] = {}
+    roles = {} if expression is None else expression_parameter_roles(expression)
     guess = dict.fromkeys(names, 1.0)
     if expression is None:
         guess = _initial_guess(config.model, fit_edges, selected_values, x0=x0)
     elif set(names) - set(initial_values):
-        roles = expression_parameter_roles(expression)
         limits = dict(zip(names, zip(lower_bounds, upper_bounds, strict=True), strict=True))
         for shape in _custom_shape_guesses(roles, limits, fit_edges, selected_values, x0=x0):
             completed = complete_custom_guess(shape)

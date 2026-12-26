@@ -128,7 +128,11 @@ def test_uncertainties_of_ordinary_least_squares_are_explained() -> None:
         ("crystalball", "Choose the fit model 'Crystal Ball' instead"),
         ("pol1", "Write it as a formula"),
         ("pol2(0)", "Write it as a formula"),
-        ("landau", "Write it as a formula"),
+        ("chebyshev3", "Write it as a formula"),
+        ("breitwigner(0)", r"for example A / \(\(x - m\)"),
+        ("landau", "'landau' is not available here"),
+        ("landaun", "'landaun' is not available here"),
+        ("crystalballn(0)", "Choose the fit model 'Crystal Ball' instead"),
         ("A * x^2", r"Use \*\* instead of \^ for powers"),
     ],
 )
@@ -185,3 +189,70 @@ def test_exported_scripts_print_the_same_notes(tmp_path, model) -> None:
     fitted = fit_persisted_histogram(read_histogram(str(path), "h"), config)
     assert "stopped at" in fitted.message
     assert fitted.message.strip() in result.stdout
+
+
+def _peak_on_background(scale: float, weight: float) -> hist.Hist:
+    rng = np.random.default_rng(1)
+    histogram = hist.Hist(hist.axis.Regular(60, 0, 10 * scale), storage=hist.storage.Weight())
+    histogram.fill(rng.normal(5, 1, 5000) * scale, weight=weight)
+    histogram.fill(rng.uniform(0, 10, 6000) * scale, weight=weight)
+    return histogram
+
+
+@pytest.mark.parametrize(("scale", "weight"), [(1, 1), (1e-9, 1), (1e6, 1e-6), (1, 1e6)])
+@pytest.mark.parametrize(
+    ("starts", "bounds"),
+    [
+        ({"c": 0}, {"c": (0, None)}),
+        ({"mu": 4}, {"mu": (4, 6)}),
+        ({"mu": 6}, {"mu": (4, 6)}),
+        ({"sigma": 0.5}, {"sigma": (0.5, None)}),
+        ({"A": 0, "c": 0, "sigma": 0}, {"A": (0, None), "c": (0, None), "sigma": (0, None)}),
+    ],
+)
+def test_a_fit_can_start_at_a_bound(scale, weight, starts, bounds) -> None:
+    # A and c are 0 or free here, so only mu and sigma have a unit.
+    unit = {"mu": scale, "sigma": scale, "A": 1, "c": 1}
+    histogram = _peak_on_background(scale, weight)
+    model = {"model": "Custom expression", "histogram": histogram, "expression": LINEAR_PEAK}
+    free = _fit(**model)
+    result = _fit(
+        **model,
+        initial_values={name: value * unit[name] for name, value in starts.items()},
+        bounds={
+            name: tuple(None if limit is None else limit * unit[name] for limit in limits)
+            for name, limits in bounds.items()
+        },
+    )
+    assert result.statistic == pytest.approx(free.statistic, rel=1e-4)
+    assert "stopped at" not in result.message
+
+
+@pytest.mark.parametrize("name", ["A", "mu", "sigma"])
+def test_a_gaussian_can_start_at_a_bound(name) -> None:
+    free = _fit()
+    bound = {"A": 100, "mu": -1, "sigma": 0.3}[name]
+    result = _fit(initial_values={name: bound}, bounds={name: (bound, None)})
+    assert result.statistic == pytest.approx(free.statistic, rel=1e-4)
+
+
+def test_a_small_linear_parameter_is_not_lost_by_rounding() -> None:
+    # c changes the model by 1, while the contents are about 1e16.
+    result = _fit(
+        "Custom expression",
+        _gaussian(1e-9, 1e13),
+        expression=LINEAR_PEAK,
+        initial_values={"c": 0},
+        bounds={"c": (0, None)},
+    )
+    assert result.parameters["sigma"] == pytest.approx(1e-9, rel=0.05)
+
+
+def test_a_parameter_that_belongs_at_its_bound_is_still_named() -> None:
+    result = _fit(
+        "Custom expression",
+        expression=LINEAR_PEAK,
+        initial_values={"c": 1000},
+        bounds={"c": (1000, None)},
+    )
+    assert "c stopped at its lower bound 1000." in result.message

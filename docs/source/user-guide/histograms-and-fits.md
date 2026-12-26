@@ -208,7 +208,9 @@ content and the fit curve shows the model's prediction for the in-range entries
 alone. Parameter guesses and physically meaningful default bounds
 (for example `A ≥ 0`, `sigma > 0`, `alpha` in [0.001, 100] and `n` in
 [1.0001, 10⁴]) are provided automatically; both can be overridden under
-**Override initial parameters and bounds**. The fit of an Exponential compares all
+**Override initial parameters and bounds**. A fit can get stuck if a parameter starts
+at one of its bounds, so such a start is moved slightly inside. The fit of an
+Exponential compares all
 slopes, so initial values do not change its result. To select another curve, set a
 lower and an upper bound of `k`. If the best curve would only describe one bin, such
 as values that were clipped to the upper limit before, the fit prefers a wider curve
