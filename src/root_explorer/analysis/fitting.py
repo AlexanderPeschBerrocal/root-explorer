@@ -840,9 +840,11 @@ def fit_histogram_1d(
 
     def natural_scale(name: str, start: dict[str, float], guess: dict[str, float]) -> float:
         """Return the scale on which the solver varies a parameter."""
-        if roles.get(name) == "linear":
-            # The size of a small start, such as an amplitude of 1 for a peak of height
-            # 10000, would only allow tiny steps.
+        moved = start[name] != float(initial_values.get(name, guess[name]))
+        if moved and roles.get(name) == "linear":
+            # A start that was moved away from a bound says nothing about the scale, and
+            # its small size would only allow tiny steps. Other small starts can be good
+            # ones, for example for a small peak on a large background.
             with np.errstate(all="ignore"):
                 size = typical_size(name, {**start, name: guess[name]})
             if abs(start[name]) < 0.1 * size:
@@ -939,12 +941,6 @@ def fit_histogram_1d(
         for name in names
     ]
     starts.append((start, np.array(natural)))
-    # A small amplitude can also be a good start, for example for a small peak on a large
-    # background. Large steps could then miss the best curve, so also try small ones.
-    small_steps = [
-        _parameter_scale(name, started[name], fitted_range, custom=expression is not None)
-        for name in names
-    ]
 
     def solve(start: np.ndarray, natural_scales: np.ndarray, max_nfev: int) -> _FitAttempt:
         # Solve for u = (p - p0) / s with a characteristic scale s per parameter, so the
@@ -1098,10 +1094,6 @@ def fit_histogram_1d(
         # The starts share the step limit of a single fit.
         for start, natural_scales in starts:
             run(start, natural_scales, max_steps // len(starts))
-        if small_steps != natural:
-            # A good start needs few steps. A bad one would use up any limit.
-            starts.append((start, np.array(small_steps)))
-            run(*starts[-1], max_steps // 10)
     unfinished = _best_attempt(attempts, converged=False)
     best = _best_attempt(attempts, converged=True)
     if unfinished is not None and len(starts) > 1 and _is_better(unfinished, best):

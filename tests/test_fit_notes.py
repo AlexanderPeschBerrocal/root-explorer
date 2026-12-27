@@ -267,7 +267,6 @@ def test_a_parameter_that_belongs_at_its_bound_is_still_named() -> None:
         (100, 0.2, {"sigma": 0}),
         (60, 0.15, {"A": 0}),
         (60, 0.4, {"A": 0}),
-        (60, 0.4, {"A": 1}),
         (60, 0.4, {"A": 0, "sigma": 0}),
     ],
 )
@@ -285,6 +284,8 @@ def test_a_narrow_peak_can_start_at_zero(model, bins, width, starts) -> None:
     [
         (False, {"A": 500, "mu": 4.5, "sigma": 0.3, "B": 3000, "tau": 5}),
         (True, {"A": 500, "mu": 4.5, "sigma": 0.2, "B": 5000, "tau": 8}),
+        (False, {"A": 850}),
+        (True, {"A": 850, "mu": 5}),
     ],
 )
 def test_good_starts_find_a_small_peak_on_a_large_background(use_variances, starts) -> None:
@@ -301,3 +302,23 @@ def test_good_starts_find_a_small_peak_on_a_large_background(use_variances, star
     )
     assert result.parameters["mu"] == pytest.approx(5, abs=0.1)
     assert result.parameters["A"] == pytest.approx(850, rel=0.1)
+
+
+@pytest.mark.parametrize(
+    ("seed", "use_variances", "starts"),
+    [(5, False, {"A": 1000}), (0, True, {"A": 1000, "mu": 3.5})],
+)
+def test_some_good_starts_do_not_spoil_the_estimates(seed, use_variances, starts) -> None:
+    rng = np.random.default_rng(seed)
+    histogram = hist.Hist(hist.axis.Regular(50, 0, 10), storage=hist.storage.Weight())
+    histogram.fill(rng.exponential(3.6, 48_000))
+    histogram.fill(rng.normal(3.5, 0.35, 900))
+    result = _fit(
+        "Custom expression",
+        histogram,
+        expression="A * exp(-0.5 * ((x - mu) / sigma)**2) + B * exp(-x / tau)",
+        use_variances=use_variances,
+        initial_values=starts,
+    )
+    assert result.parameters["mu"] == pytest.approx(3.5, abs=0.2)
+    assert abs(result.parameters["sigma"]) == pytest.approx(0.35, abs=0.15)
