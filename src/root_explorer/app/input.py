@@ -342,12 +342,13 @@ def keep_event_settings() -> None:
         *("plot_", "event_", "metric_", "rank_rows", "field_table_filter"),
         *("x_", "y_", "z_", "color_"),  # the variables of the Plotter
     )
-    # The value of a button cannot be set.
-    buttons = re.compile(r"_(make|toggle|download_\w+)$")
+    # The value of a button cannot be set. The open tab is not kept, because the browser
+    # can apply it to the tabs that are shown without event data.
+    not_kept = re.compile(r"_(make|toggle|download_\w+)$|^event_file_tabs$")
     unfinished = st.session_state.pop("restored_event_settings", {})
     kept = st.session_state.setdefault("kept_event_settings", unfinished)
     for key, value in st.session_state.items():
-        if str(key).startswith(settings) and not buttons.search(str(key)):
+        if str(key).startswith(settings) and not not_kept.search(str(key)):
             kept[key] = value
 
 

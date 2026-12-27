@@ -515,6 +515,9 @@ def test_settings_survive_an_invalid_entry_range(ranges_path) -> None:
     # Entering the new start first makes the range invalid.
     _set_entry_range(at, start=150)
     assert [tab.label for tab in at.tabs] == ["ROOT objects", "Geometry"]
+    # The browser could apply the open tab to these two tabs instead.
+    assert "plot_n_cuts" in at.session_state["kept_event_settings"]
+    assert "event_file_tabs" not in at.session_state["kept_event_settings"]
     at.text_input(key="root_object_filter").input("Events").run()
     _set_entry_range(at, stop=250)
     assert not at.exception
