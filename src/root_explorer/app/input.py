@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
-from contextlib import nullcontext
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from itertools import accumulate
 from typing import Literal
 
 import streamlit as st
+from streamlit.errors import StreamlitAPIException
 
 from ..config import DEFAULT_MAX_ENTRIES
 from ..io.root import (
@@ -325,6 +328,63 @@ def _without_event_data(
             "You can still browse the other ROOT objects in this file."
         )
     return RootFileContext(root_path, catalogue, data=None, n_files=n_files)
+
+
+def keep_event_settings() -> None:
+    """Keep the settings of the event-data tabs while these tabs are not shown.
+
+    Streamlit deletes the value of a widget that is not drawn. Without this, cuts and
+    weights would silently be gone after a short time without usable event data, for
+    example while the entry range is changed.
+    """
+
+    settings = (
+        *("plot_", "event_", "metric_", "rank_rows", "field_table_filter"),
+        *("x_", "y_", "z_", "color_"),  # the variables of the Plotter
+    )
+    # The value of a button cannot be set. The open tab is not kept, because the browser
+    # can apply it to the tabs that are shown without event data.
+    not_kept = re.compile(r"_(make|toggle|download_\w+)$|^event_file_tabs$")
+    unfinished = st.session_state.pop("restored_event_settings", {})
+    kept = st.session_state.setdefault("kept_event_settings", unfinished)
+    for key, value in st.session_state.items():
+        if str(key).startswith(settings) and not not_kept.search(str(key)):
+            kept[key] = value
+
+
+@contextmanager
+def restored_event_settings() -> Iterator[None]:
+    """Set the kept settings again for the widgets drawn in this context.
+
+    The browser gets a value only if it is set in the same run as the widget is drawn.
+    A widget drawn later would show its default while the kept value is used, so the
+    values of widgets that were not drawn are dropped at the end.
+    """
+
+    if "kept_event_settings" in st.session_state:
+        # Streamlit deleted only the values of widgets, so the other entries are still there.
+        st.session_state["restored_event_settings"] = {
+            key: value
+            for key, value in st.session_state.pop("kept_event_settings").items()
+            if key not in st.session_state
+        }
+    # If the user interrupts the run, not all widgets are drawn, and the next run starts again.
+    restored = st.session_state.get("restored_event_settings", {})
+    for key, value in restored.items():
+        st.session_state[key] = value
+    try:
+        yield
+    except Exception:
+        # Otherwise a setting that causes an error would be set again in every run.
+        st.session_state.pop("restored_event_settings", None)
+        raise
+    for key, value in restored.items():
+        try:
+            st.session_state[key] = value
+        except StreamlitAPIException:
+            continue  # The widget was drawn, so its value can no longer be set.
+        del st.session_state[key]
+    st.session_state.pop("restored_event_settings", None)
 
 
 def clear_data_results() -> None:
