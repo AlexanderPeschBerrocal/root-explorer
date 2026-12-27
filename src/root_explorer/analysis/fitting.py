@@ -874,6 +874,9 @@ def fit_histogram_1d(
                 if value < low or value > high:
                     value = (low + high) / 2
                 step = min(step, (high - low) / 4)
+            elif roles.get(name) == "width" and high > 0 and not np.isfinite(low):
+                # Without a lower bound, the step must not lead to a width of 0 or below.
+                step = min(step, high / 4)
             if value - low < 1e-4 * step:
                 value = max(low + step, float(np.nextafter(low, np.inf)))
             elif high - value < 1e-4 * step:

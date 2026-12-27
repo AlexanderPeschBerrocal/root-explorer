@@ -322,3 +322,19 @@ def test_some_good_starts_do_not_spoil_the_estimates(seed, use_variances, starts
     )
     assert result.parameters["mu"] == pytest.approx(3.5, abs=0.2)
     assert abs(result.parameters["sigma"]) == pytest.approx(0.35, abs=0.15)
+
+
+@pytest.mark.parametrize("start", [0.031, 0.04, 0.05, 0.2])
+def test_a_width_can_start_at_an_upper_bound(start) -> None:
+    rng = np.random.default_rng(1)
+    histogram = hist.Hist(hist.axis.Regular(100, 2.6, 3.6), storage=hist.storage.Weight())
+    histogram.fill(rng.normal(3.097, 0.03, 5000))
+    histogram.fill(rng.uniform(2.6, 3.6, 10_000))
+    result = _fit(
+        "Custom expression",
+        histogram,
+        expression=LINEAR_PEAK,
+        initial_values={"sigma": start},
+        bounds={"sigma": (None, start)},
+    )
+    assert result.parameters["sigma"] == pytest.approx(0.03, rel=0.05)
