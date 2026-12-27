@@ -10,7 +10,13 @@ from .. import installed_version
 from ..config import APP_TITLE
 from .controls import restore_field_selections
 from .geometry import invalidate_geometry_results, render_geometry_sidebar, render_geometry_tab
-from .input import clear_data_results, invalidate_data_results, render_data_input
+from .input import (
+    clear_data_results,
+    invalidate_data_results,
+    keep_event_settings,
+    render_data_input,
+    restore_event_settings,
+)
 from .pages import render_contents_tab, render_help_tab, render_root_objects_browser
 from .plotting import render_event_plot_tab, render_plot_tab
 from .ranking import render_event_selection
@@ -58,6 +64,7 @@ def main() -> None:
     if context is None:
         # Results from a previously selected container must not reappear later.
         clear_data_results()
+        keep_event_settings()
         root_objects_tab, geometry_tab = st.tabs(
             ["ROOT objects", "Geometry"], key="object_only_tabs", on_change="rerun"
         )
@@ -72,6 +79,7 @@ def main() -> None:
             render_geometry_tab(geometry)
         return
 
+    restore_event_settings()
     invalidate_data_results(context)
     restore_field_selections(context.fields)
     contents_label = f"{context.data_item_plural.title()} and objects"

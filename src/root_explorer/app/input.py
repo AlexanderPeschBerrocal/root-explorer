@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from contextlib import nullcontext
 from itertools import accumulate
 from typing import Literal
@@ -325,6 +326,33 @@ def _without_event_data(
             "You can still browse the other ROOT objects in this file."
         )
     return RootFileContext(root_path, catalogue, data=None, n_files=n_files)
+
+
+def keep_event_settings() -> None:
+    """Keep the settings of the event-data tabs while these tabs are not shown.
+
+    Streamlit deletes the value of a widget that is not drawn. Without this, cuts and
+    weights would silently be gone after a short time without usable event data, for
+    example while the entry range is changed.
+    """
+
+    settings = ("plot_", "event_", "metric_", "rank_rows", "field_table_filter")
+    # The value of a button cannot be set.
+    buttons = re.compile(r"_(make|toggle|download_\w+)$")
+    kept = st.session_state.setdefault("kept_event_settings", {})
+    for key, value in st.session_state.items():
+        if str(key).startswith(settings) and not buttons.search(str(key)):
+            kept[key] = value
+
+
+def restore_event_settings() -> None:
+    """Set the kept settings again, before the widgets are drawn.
+
+    The browser gets a value only if it is set in the same run as the widget is drawn.
+    """
+
+    for key, value in st.session_state.pop("kept_event_settings", {}).items():
+        st.session_state[key] = value
 
 
 def clear_data_results() -> None:

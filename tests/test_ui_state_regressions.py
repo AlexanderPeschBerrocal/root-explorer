@@ -461,3 +461,95 @@ def test_a_row_that_cannot_be_opened_never_opens_another_object(monkeypatch, com
     at.button(key="root_object_open").click().run()
     assert at.session_state["root_inspector_open"][1] == "histogram_1d;1"
     assert not at.exception
+
+
+def _set_entry_range(at: AppTest, start: int | None = None, stop: int | None = None) -> None:
+    for label, value in (("entry start", start), ("entry stop", stop)):
+        if value is not None:
+            next(item for item in at.number_input if item.label == label).set_value(value).run()
+
+
+def _event_settings(at: AppTest) -> dict[str, object]:
+    """Return the values of the widgets in the plot and event tabs."""
+    kinds = ("checkbox", "number_input", "radio", "selectbox", "slider", "text_input", "toggle")
+    widgets = [widget for kind in kinds for widget in getattr(at, kind)]
+    prefixes = ("plot_", "event_", "metric_", "rank_", "field_table")
+    settings = {w.key: w.value for w in widgets if str(w.key).startswith(prefixes)}
+    del settings["event_index"]  # follows the entry range
+    return settings
+
+
+@pytest.fixture
+def ranges_path(tmp_path) -> Path:
+    path = tmp_path / "ranges.root"
+    values = np.arange(300.0)
+    with uproot.recreate(path) as file:
+        file["Events"] = {"MET_pt": values, "MET_phi": values / 100, "w": values % 3}
+        file.mktree("Without_entries", {"MET_pt": "float64"})
+        file["Other"] = {"MET_phi": values, "w": values}
+    return path
+
+
+def test_settings_survive_an_invalid_entry_range(ranges_path) -> None:
+    at = _app(ranges_path)
+    _set_entry_range(at, stop=100)
+    for prefix in ("plot", "event"):
+        at.number_input(key=f"{prefix}_n_cuts").set_value(2).run()
+        at.selectbox(key=f"{prefix}_cut_1_branch").select("MET_phi").run()
+        at.text_input(key=f"{prefix}_cut_1_min").input("0.2").run()
+        at.text_input(key=f"{prefix}_title").input("My title").run()
+        at.button(key=f"{prefix}_bins_toggle").click().run()
+        at.number_input(key=f"{prefix}_bins_input").set_value(17).run()
+        at.checkbox(key=f"{prefix}_use_weights").check().run()
+        at.selectbox(key=f"{prefix}_weight_branch").select("w").run()
+    at.selectbox(key="metric_mode").select("count_above").run()
+    at.number_input(key="metric_threshold").set_value(5.0).run()
+    at.checkbox(key="metric_descending").uncheck().run()
+    settings = _event_settings(at)
+    assert len(settings) > 40
+
+    # Entering the new start first makes the range invalid.
+    _set_entry_range(at, start=150)
+    assert [tab.label for tab in at.tabs] == ["ROOT objects", "Geometry"]
+    at.text_input(key="root_object_filter").input("Events").run()
+    _set_entry_range(at, stop=250)
+    assert not at.exception
+    assert _event_settings(at) == settings
+    # A browser draws the widgets with their defaults, unless it gets the kept values.
+    for widget in (
+        at.number_input(key="plot_n_cuts"),
+        at.selectbox(key="plot_cut_1_branch"),
+        at.text_input(key="plot_cut_1_min"),
+        at.checkbox(key="plot_use_weights"),
+        at.selectbox(key="plot_weight_branch"),
+        at.number_input(key="plot_bins_input"),
+    ):
+        assert widget.proto.set_value, widget.key
+
+    # The kept values must not press a button.
+    assert "plot_result" not in at.session_state
+    at.button(key="plot_make").click().run()
+    assert not at.exception
+    assert at.session_state["plot_result"]
+
+
+def test_cuts_after_an_empty_container_follow_the_new_branches(ranges_path) -> None:
+    at = _app(ranges_path)
+    at.number_input(key="plot_n_cuts").set_value(2).run()
+    at.selectbox(key="plot_cut_0_branch").select("MET_pt").run()
+    at.text_input(key="plot_cut_0_min").input("20").run()
+    at.selectbox(key="plot_cut_1_branch").select("MET_phi").run()
+    at.text_input(key="plot_cut_1_max").input("2").run()
+
+    def container():
+        return next(item for item in at.selectbox if item.label == "Event container")
+
+    container().select("Without_entries").run()
+    assert [tab.label for tab in at.tabs] == ["ROOT objects", "Geometry"]
+    container().select("Other").run()
+    assert not at.exception
+    # The branch of the first cut is missing, so its limit must not apply to another one.
+    assert at.text_input(key="plot_cut_0_min").value == ""
+    assert any("Cut 1 (minimum `20`) was removed" in warning.value for warning in at.warning)
+    assert at.selectbox(key="plot_cut_1_branch").value == "MET_phi"
+    assert at.text_input(key="plot_cut_1_max").value == "2"

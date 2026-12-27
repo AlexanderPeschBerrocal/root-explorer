@@ -77,12 +77,12 @@ def render_event_selection(context: DataContext) -> int:
         metric_abs = metric_abs and uses_values
         threshold = None
         if metric_mode in {"count_above", "count_below"}:
-            threshold = st.number_input("threshold", value=0.0)
+            threshold = st.number_input("threshold", value=0.0, key="metric_threshold")
         st.caption(
             f"Ranking entries {context.entry_start}-{context.entry_stop - 1} "
             f"({context.entry_stop - context.entry_start} events)."
         )
-        descending = st.checkbox("largest first", value=True)
+        descending = st.checkbox("largest first", value=True, key="metric_descending")
         max_rank_rows = slider_or_number_input("rows", 5, 200, 10, key="rank_rows")
         # Order and row count only re-sort the computed values; everything else
         # requires reading the data again.
