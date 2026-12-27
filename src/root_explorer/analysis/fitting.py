@@ -19,6 +19,7 @@ from scipy.special import erf
 from .fit_expressions import (
     discover_fit_parameters,
     evaluate_fit_expression,
+    expression_contains_x,
     expression_parameter_roles,
     fit_expression_evaluator,
 )
@@ -574,6 +575,32 @@ def _default_bounds(name: str, edges: np.ndarray) -> tuple[float, float]:
     return (-np.inf, np.inf)
 
 
+def _bound_note(
+    name: str,
+    value: float,
+    uncertainty: float | None,
+    scale: float,
+    bounds: tuple[float, float],
+    entered: tuple[float | None, float | None],
+) -> str | None:
+    """Say that a parameter stopped at a bound, or return None if it did not.
+
+    A weakly constrained parameter can stop slightly beside its bound. The distance is
+    then small compared with both its scale and its uncertainty.
+    """
+    for side, bound, own in zip(("lower", "upper"), bounds, entered, strict=True):
+        distance = abs(value - bound)
+        limit = 1e-6 * scale if uncertainty is None else min(1e-3 * scale, 0.01 * uncertainty)
+        if np.isfinite(bound) and distance <= max(limit, 1e-9 * abs(bound)):
+            default = (
+                " (a default, which can be changed under Override initial parameters and bounds)"
+                if own is None
+                else ""
+            )
+            return f"{name} stopped at its {side} bound {bound:.10g}{default}."
+    return None
+
+
 @dataclass(frozen=True)
 class _FitAttempt:
     """Result of the minimisation from one start."""
@@ -786,25 +813,76 @@ def fit_histogram_1d(
     high_array = np.asarray(upper_bounds, dtype=float)
     fitted_range = (float(fit_left[0]), float(fit_right[-1]))
 
+    def linear_column(name: str, values: dict[str, float]) -> np.ndarray:
+        """Return the change of the residuals when a linear parameter grows by 1."""
+        # It does not depend on the other linear parameters. At their actual values,
+        # which can be large, the change could be lost by rounding.
+        zero = {n: 0.0 if role == "linear" else values[n] for n, role in roles.items()}
+        return np.asarray((predict({**zero, name: 1.0}) - predict(zero)) / sigma, dtype=float)
+
+    def typical_size(name: str, values: dict[str, float]) -> float:
+        """Return the size on which a parameter changes the model, also if it is zero."""
+        half_range = 0.5 * (fitted_range[1] - fitted_range[0])
+        role = roles.get(name)
+        if expression is None and role != "width":
+            return _parameter_scale(name, values[name], fitted_range, custom=False)
+        if role == "linear":
+            # The change of the parameter that changes the model by the size of the data.
+            norm = np.linalg.norm(linear_column(name, values))
+            size = float(np.linalg.norm(selected_values / sigma) / norm)
+            if np.isfinite(size) and size > 0:
+                return size
+        if role == "rate":
+            return 1 / half_range
+        if role == "width" or (role is not None and "position" in role):
+            return half_range
+        return abs(values[name]) or 1.0
+
+    def natural_scale(name: str, start: dict[str, float], guess: dict[str, float]) -> float:
+        """Return the scale on which the solver varies a parameter."""
+        moved = start[name] != float(initial_values.get(name, guess[name]))
+        if moved and roles.get(name) == "linear":
+            # A start that was moved away from a bound says nothing about the scale, and
+            # its small size would only allow tiny steps. Other small starts can be good
+            # ones, for example for a small peak on a large background.
+            with np.errstate(all="ignore"):
+                size = typical_size(name, {**start, name: guess[name]})
+            if abs(start[name]) < 0.1 * size:
+                return size
+        return _parameter_scale(name, start[name], fitted_range, custom=expression is not None)
+
     def start_values(guess: dict[str, float]) -> np.ndarray:
-        """Combine the initial values entered by the user with a guess for the others."""
-        values = []
-        for name, low, high in zip(names, lower_bounds, upper_bounds, strict=True):
-            value = float(initial_values.get(name, guess[name]))
-            if value < low or value > high:
-                if np.isfinite(low) and np.isfinite(high):
+        """Combine the initial values entered by the user with a guess for the others.
+
+        The solver hardly moves a parameter that starts at one of its bounds, even if
+        the best value is far away. Such a start is moved inside by a small step.
+        """
+        values = {name: float(initial_values.get(name, guess[name])) for name in names}
+        placed = dict(values)
+        limits = dict(zip(names, zip(lower_bounds, upper_bounds, strict=True), strict=True))
+        # The size of a linear parameter depends on the others, so these come first.
+        for name in sorted(names, key=lambda name: roles.get(name) == "linear"):
+            value = values[name]
+            low, high = limits[name]
+            if not np.isfinite(low) and not np.isfinite(high):
+                continue
+            with np.errstate(all="ignore"):
+                size = typical_size(name, {**placed, name: guess[name]})
+            # A width far below the bin width would only describe one bin.
+            step = (0.1 if roles.get(name) == "width" else 0.01) * size
+            if np.isfinite(low) and np.isfinite(high):
+                if value < low or value > high:
                     value = (low + high) / 2
-                elif np.isfinite(low):
-                    value = low + max(1e-3, abs(low) * 0.01)
-                else:
-                    value = high - max(1e-3, abs(high) * 0.01)
-            # scipy.optimize.least_squares requires strict interior for typical models.
-            if value == low:
-                value = float(np.nextafter(low, np.inf))
-            if value == high:
-                value = float(np.nextafter(high, -np.inf))
-            values.append(value)
-        return np.asarray(values, dtype=float)
+                step = min(step, (high - low) / 4)
+            elif roles.get(name) == "width" and high > 0 and not np.isfinite(low):
+                # Without a lower bound, the step must not lead to a width of 0 or below.
+                step = min(step, high / 4)
+            if value - low < 1e-4 * step:
+                value = max(low + step, float(np.nextafter(low, np.inf)))
+            elif high - value < 1e-4 * step:
+                value = min(high - step, float(np.nextafter(high, -np.inf)))
+            placed[name] = value
+        return np.array([placed[name] for name in names], dtype=float)
 
     def complete_custom_guess(shape: dict[str, float]) -> tuple[np.ndarray, np.ndarray] | None:
         """Calculate the linear parameters for given values of the others.
@@ -817,12 +895,9 @@ def fit_histogram_1d(
         free = [name for name in names if name not in fixed]
         # Without the bin contents, which would hide small contributions by rounding.
         base = predict({**dict.fromkeys(names, 0.0), **fixed}) / sigma
-        columns = np.array(
-            [
-                predict({**dict.fromkeys(names, 0.0), **fixed, name: 1.0}) / sigma - base
-                for name in free
-            ]
-        ).reshape(len(free), len(base))
+        columns = np.array([linear_column(name, placed) for name in free]).reshape(
+            len(free), len(base)
+        )
         if not np.all(np.isfinite(base)) or not np.all(np.isfinite(columns)):
             return None
         norms = np.linalg.norm(columns, axis=1)
@@ -838,31 +913,35 @@ def fit_histogram_1d(
         typical = dict(zip(free, (data_scale / norms).tolist(), strict=True))
         half_range = 0.5 * (fitted_range[1] - fitted_range[0])
         typical.update({name: half_range for name in shape if "position" in roles[name]})
+        started = dict(zip(names, start.tolist(), strict=True))
         scales = np.array(
-            [
-                typical.get(name) or _parameter_scale(name, value, fitted_range, custom=True)
-                for name, value in zip(names, start, strict=True)
-            ]
+            [typical.get(name) or natural_scale(name, started, guess) for name in names]
         )
         return start, scales
 
     # The fit starts from each of these and keeps the best result.
     starts: list[tuple[np.ndarray, np.ndarray]] = []
-    roles: dict[str, str] = {}
+    roles = (
+        {"A": "linear", "sigma": "width"}
+        if expression is None
+        else expression_parameter_roles(expression)
+    )
     guess = dict.fromkeys(names, 1.0)
     if expression is None:
         guess = _initial_guess(config.model, fit_edges, selected_values, x0=x0)
     elif set(names) - set(initial_values):
-        roles = expression_parameter_roles(expression)
         limits = dict(zip(names, zip(lower_bounds, upper_bounds, strict=True), strict=True))
         for shape in _custom_shape_guesses(roles, limits, fit_edges, selected_values, x0=x0):
             completed = complete_custom_guess(shape)
             if completed is not None:
                 starts.append(completed)
     start = start_values(guess)
+    started = dict(zip(names, start.tolist(), strict=True))
     natural = [
-        _parameter_scale(name, value, fitted_range, custom=expression is not None)
-        for name, value in zip(names, start, strict=True)
+        natural_scale(name, started, guess)
+        if expression is None or name in initial_values
+        else _parameter_scale(name, started[name], fitted_range, custom=True)
+        for name in names
     ]
     starts.append((start, np.array(natural)))
 
@@ -1109,6 +1188,33 @@ def fit_histogram_1d(
                 "Another curve fits better, but mainly describes one bin. To get it, set a "
                 "lower and an upper bound of k."
             )
+    bound_notes = []
+    for name, natural_scale, low, high in zip(
+        names, best.natural_scales, lower_bounds, upper_bounds, strict=True
+    ):
+        # A of an exponential was solved at another position than x0.
+        scale = abs(parameters[name]) if scan is not None and name == "A" else natural_scale
+        note = _bound_note(
+            name,
+            parameters[name],
+            uncertainties[name],
+            float(scale),
+            (low, high),
+            (config.bounds or {}).get(name, (None, None)),
+        )
+        if note is not None:
+            bound_notes.append(note)
+    notes.extend(bound_notes)
+    if any(error is not None for error in uncertainties.values()):
+        if bound_notes:
+            notes.append("The uncertainties may therefore not be meaningful.")
+        if not config.use_variances:
+            notes.append(
+                "The uncertainties assume the same error in every bin. For counts, they are "
+                "usually too small and should not be quoted."
+            )
+    if expression is not None and not expression_contains_x(expression):
+        notes.append("The expression does not contain x, so a constant was fitted.")
     if count_errors:
         notes.append(
             "The histogram stores no Sumw2, so ROOT's default bin errors √N of the bin "

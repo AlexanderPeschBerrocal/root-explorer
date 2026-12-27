@@ -208,7 +208,9 @@ content and the fit curve shows the model's prediction for the in-range entries
 alone. Parameter guesses and physically meaningful default bounds
 (for example `A ≥ 0`, `sigma > 0`, `alpha` in [0.001, 100] and `n` in
 [1.0001, 10⁴]) are provided automatically; both can be overridden under
-**Override initial parameters and bounds**. The fit of an Exponential compares all
+**Override initial parameters and bounds**. A fit can get stuck if a parameter starts
+at one of its bounds, so such a start is moved inside. The fit of an
+Exponential compares all
 slopes, so initial values do not change its result. To select another curve, set a
 lower and an upper bound of `k`. If the best curve would only describe one bin, such
 as values that were clipped to the upper limit before, the fit prefers a wider curve
@@ -231,7 +233,10 @@ uncertainties are usually too small**, because the fit assumes the same error in
 bin: in tests, the true value was often within the uncertainty in less than half of
 the cases instead of 68 %, and far less often with many empty bins. The parameter
 values themselves are not biased by this. Do not quote these uncertainties as a result
-([#277](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/277)). Ordinary
+([#277](https://github.com/AlexanderPeschBerrocal/root-explorer/issues/277)); a note with
+the fit result repeats this. If a parameter stops at one of its bounds, a note names the
+parameter and the bound, because the uncertainties may then not be meaningful. This is
+common for the tail parameters of a Crystal Ball fit to data without a tail. Ordinary
 least squares reports the sum of squared residuals, not a chi-squared p-value, so it
 also does not tell whether the curve describes the data. Variance-weighted least
 squares reports a chi-squared statistic whose interpretation depends on the validity
@@ -251,7 +256,10 @@ A * exp(-0.5 * ((x - mu) / sigma)**2) + c
 `x` is the independent variable. Other identifiers become fit parameters,
 except for the constants `pi` and `e` and the functions `exp`, `log`,
 `sqrt`, `abs`, `sin`, `cos`, `tan`, `sinh`, `cosh`, and `tanh`.
-Arithmetic with `+`, `-`, `*`, `/`, and `**` is supported. The interface
+Arithmetic with `+`, `-`, `*`, `/`, and `**` is supported; use `**` instead of `^`
+for powers. ROOT's predefined functions, such as `gaus`, `expo` or `pol1`, are not
+available and are refused as parameter names. An expression without `x` fits a
+constant, and a note says so. The interface
 discovers parameters in their first-appearance order and provides controls for
 initial values and lower/upper bounds.
 
