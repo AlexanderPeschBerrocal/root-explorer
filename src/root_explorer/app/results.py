@@ -37,6 +37,15 @@ from ..plotting.plots import (
 from .controls import export_controls
 from .tables import render_dataframe
 
+_MODEL_FUNCTION_HELP = (
+    "The function is per unit of x. The plotted curve is its integral over each bin, "
+    "about the function value times the bin width."
+)
+_MODEL_FUNCTION_UNIT_AREA_HELP = (
+    "The function is per unit of x and describes the histogram before normalisation. The "
+    "plotted curve is about the function value divided by the normalisation sum."
+)
+
 
 def show_technical_details(error: BaseException) -> None:
     """Offer the traceback of a failure without making it the primary message.
@@ -247,8 +256,16 @@ def show_cached_plot_result(
         st.markdown("#### Histogram fit", anchors=False)
         st.caption(fit_result.objective)
         formula = fit_model_formula(fit_result)
+        if formula is None and fit_result.expression is not None:
+            formula = ""  # the expression follows below, as entered
         if formula is not None:
-            st.caption(f"Model function: {formula}")
+            unit_area = isinstance(normalisation, HistogramNormalisationResult) and (
+                normalisation.valid
+            )
+            st.caption(
+                f"Model function: {formula}".rstrip(),
+                help=_MODEL_FUNCTION_UNIT_AREA_HELP if unit_area else _MODEL_FUNCTION_HELP,
+            )
         if result.get("histogram_flow_mode") == "fold":
             st.caption(
                 "The fit uses only entries inside the histogram range; the underflow and "

@@ -296,7 +296,9 @@ def test_cached_plot_renders_primary_figure_before_secondary_analysis(monkeypatc
 
     monkeypatch.setattr(results.st, "session_state", {"test_plot_result": plot_result})
     monkeypatch.setattr(results, "render_dataframe", show_table)
-    monkeypatch.setattr(results.st, "caption", lambda message: calls.append("caption:" + message))
+    monkeypatch.setattr(
+        results.st, "caption", lambda message, **_: calls.append("caption:" + message)
+    )
     monkeypatch.setattr(results.st, "markdown", lambda message, **kwargs: calls.append(message))
     monkeypatch.setattr(results.st, "warning", lambda message: calls.append("warning:" + message))
     monkeypatch.setattr(results.st, "pyplot", lambda *args, **kwargs: calls.append("figure"))
