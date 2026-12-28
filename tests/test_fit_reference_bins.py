@@ -166,5 +166,24 @@ def test_app_and_export_show_the_model_function(tmp_path) -> None:
     result = at.session_state["plot_result"]["fit_result"]
     assert result.success, result.message
     expected = f"Model function: {fit_model_formula(result)}"
-    assert any(caption.value == expected for caption in at.caption)
+    caption = next(caption for caption in at.caption if caption.value == expected)
+    assert "integral over each bin" in caption.help
     assert expected in fit_summary_lines(result)
+
+    # With unit area, the curve is not the function times the bin width.
+    at.checkbox(key="plot_normalise_unit_area").check().run()
+    at.button(key="plot_make").click().run()
+    assert not at.exception
+    caption = next(caption for caption in at.caption if caption.value == expected)
+    assert "before normalisation" in caption.help
+    assert "bin width" not in caption.help
+
+    # A custom expression is shown as entered, below the same help.
+    at.checkbox(key="plot_normalise_unit_area").uncheck().run()
+    at.selectbox(key="plot_fit_model").select("Custom expression").run()
+    at.text_input(key="plot_fit_expression").input("a * exp(b * x)").run()
+    at.button(key="plot_make").click().run()
+    assert not at.exception
+    caption = next(caption for caption in at.caption if caption.value == "Model function:")
+    assert "integral over each bin" in caption.help
+    assert any(code.value == "a * exp(b * x)" for code in at.code)
