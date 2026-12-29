@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "root-explorer"
-version = "2026.10.1"
+version = "2026.12.0"
 description = "Explore HEP ROOT files in your browser: browse TTrees and RNTuples, make plots, fit histograms and inspect individual events."
 authors = [
   { name = "Alexander Pesch Berrocal", email = "alexander.pesch.berrocal@rwth-aachen.de" },
