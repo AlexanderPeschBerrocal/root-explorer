@@ -100,6 +100,20 @@ def wait_for_clean_render(page: Page, target: Locator) -> None:
         arg=handle,
         timeout=60000,
     )
+    # The header shows a "Stop" button while the app is running. It can appear a
+    # moment after the plot, so wait until it has been absent for a second.
+    page.wait_for_function(
+        """() => {
+            if (document.querySelector('[data-testid="stStatusWidget"]')) {
+                window.idleSince = undefined;
+                return false;
+            }
+            window.idleSince ??= performance.now();
+            return performance.now() - window.idleSince > 1000;
+        }""",
+        timeout=60000,
+    )
+    page.evaluate("() => { window.idleSince = undefined; }")
     expect(page.locator(".stException")).to_have_count(0)
 
 
@@ -236,9 +250,9 @@ def verified_event_plot(page: Page, section: Locator) -> Locator:
     raise RuntimeError(f"Event-axis selectors repeatedly reverted: expected {axes}")
 
 
-def select_demo(page: Page, data: Path) -> Locator:
+def select_demo(page: Page, data: str) -> Locator:
     expect(page.get_by_text("ROOT Explorer", exact=True).first).to_be_visible(timeout=30000)
-    page.get_by_role("textbox", name="ROOT file path").fill(str(data))
+    page.get_by_role("textbox", name="ROOT file path").fill(data)
     page.get_by_role("textbox", name="ROOT file path").press("Tab")
     expect(page.get_by_text("Entries/events:")).to_be_visible(timeout=30000)
     page.get_by_role("tab", name="Plotter").click()
@@ -247,10 +261,11 @@ def select_demo(page: Page, data: Path) -> Locator:
     return tab
 
 
-def generate_captures(base_url: str, out: Path, data: Path, *, theme: str) -> None:
+def generate_captures(base_url: str, out: Path, data: str, *, theme: str) -> None:
     out.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
+        # Font hinting rounds letter positions on Linux, which spaces text unevenly.
+        browser = playwright.chromium.launch(headless=True, args=["--font-render-hinting=none"])
         context = browser.new_context(
             viewport={"width": VIEWPORT_WIDTH, "height": VIEWPORT_HEIGHT},
             device_scale_factor=SCREENSHOT_SCALE,
@@ -363,7 +378,7 @@ def main() -> None:
     args = parse_arguments()
 
     with tempfile.TemporaryDirectory(prefix="root-explorer-docs-") as temp:
-        data = generate(Path(temp) / "synthetic.root")
+        data = generate(Path(temp) / "demo.root")
         themes = THEMES if args.theme == "both" else (args.theme,)
         for theme in themes:
             # Each theme gets its own Streamlit process and an empty Matplotlib
@@ -384,7 +399,9 @@ def main() -> None:
                     "--browser.gatherUsageStats=false",
                     f"--theme.base={theme}",
                 ],
-                cwd=ROOT,
+                # The captures show the short relative path. The app's configuration
+                # is found next to streamlit_app.py.
+                cwd=temp,
                 env={
                     **os.environ,
                     "STREAMLIT_SERVER_RUN_ON_SAVE": "false",
@@ -396,7 +413,7 @@ def main() -> None:
             )
             try:
                 wait_for_server(args.base_url, app)
-                generate_captures(args.base_url, args.output_dir, data, theme=theme)
+                generate_captures(args.base_url, args.output_dir, data.name, theme=theme)
             finally:
                 app.terminate()
                 try:
