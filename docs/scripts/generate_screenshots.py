@@ -100,6 +100,20 @@ def wait_for_clean_render(page: Page, target: Locator) -> None:
         arg=handle,
         timeout=60000,
     )
+    # The header shows a "Stop" button while the app is running. It can appear a
+    # moment after the plot, so wait until it has been absent for a second.
+    page.wait_for_function(
+        """() => {
+            if (document.querySelector('[data-testid="stStatusWidget"]')) {
+                window.idleSince = undefined;
+                return false;
+            }
+            window.idleSince ??= performance.now();
+            return performance.now() - window.idleSince > 1000;
+        }""",
+        timeout=60000,
+    )
+    page.evaluate("() => { window.idleSince = undefined; }")
     expect(page.locator(".stException")).to_have_count(0)
 
 
