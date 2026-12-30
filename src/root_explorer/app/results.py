@@ -172,7 +172,9 @@ def show_cached_plot_result(
     kind = result["kind"]
 
     if kind == "plotly":
-        st.plotly_chart(fig, width="stretch")
+        # Give every cached result its own widget key: Plotter and event
+        # inspection can draw identical 3D figures side by side.
+        st.plotly_chart(fig, width="stretch", key=f"{result_key}_plotly_chart")
         metadata = fig.layout.meta
         overlay = metadata.get("geometry_overlay", {}) if isinstance(metadata, dict) else {}
         if overlay.get("truncated"):
