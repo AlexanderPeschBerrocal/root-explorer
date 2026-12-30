@@ -195,3 +195,27 @@ def test_interactive_download_is_html(monkeypatch) -> None:
     assert download["file_name"] == "event_7.html"
     assert download["mime"] == "text/html"
     assert b"plotly" in download["data"]().lower()
+
+
+def test_identical_plotly_figures_get_distinct_chart_keys(monkeypatch) -> None:
+    figure = build_plotly_3d([1], [2], [3], "x", "y", "z", title="event")
+    result = {"kind": "plotly", "figure": figure, "file_name": "root_explorer_plot"}
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(results.st, "session_state", {"plot_result": result, "event_plot_result": result})
+    for name in ["caption", "markdown", "pyplot"]:
+        monkeypatch.setattr(results.st, name, lambda *args, **kwargs: None)
+    monkeypatch.setattr(results.st, "plotly_chart", lambda fig, **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(results.st, "download_button", lambda *args, **kwargs: None)
+    monkeypatch.setattr(results.st, "warning", lambda *args, **kwargs: None)
+    monkeypatch.setattr(results, "export_controls", lambda *args, **kwargs: {"file_name": "x"})
+    for result_key in ("plot_result", "event_plot_result"):
+        results.show_cached_plot_result(
+            result_key,
+            export_prefix="plot",
+            download_key="plot_export",
+            make_plot_label="Make plot",
+            make_plot_shortcut="P",
+            empty_message="No plot",
+        )
+    assert len(calls) == 2
+    assert calls[0]["key"] != calls[1]["key"]
