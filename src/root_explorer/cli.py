@@ -105,10 +105,24 @@ def streamlit_arguments(argv: Sequence[str] | None = None) -> list[str]:
         root_file = args.root_file
         if not root_file.startswith(REMOTE_PREFIXES):
             # The app may run with a different working directory, so pass an absolute path.
-            path = str(Path(root_file).expanduser().resolve())
-            if glob.has_magic(root_file) and os.path.basename(root_file) in {"", "."}:
-                # Path drops this ending, with which a pattern matches directories only.
-                path = os.path.join(path, "")
+            if glob.has_magic(root_file):
+                expanded = os.path.expanduser(root_file)
+                if os.path.isabs(expanded):
+                    path = str(Path(expanded).resolve())
+                else:
+                    # Escape the current directory before it becomes part of a pattern:
+                    # a directory named "data[1]" is literal, not the character class [1].
+                    path = os.path.normpath(
+                        os.path.join(
+                            glob.escape(str(Path.cwd().resolve())), expanded
+                        )
+                    )
+                if os.path.basename(root_file) in {"", "."}:
+                    # path normalization drops this ending, with which a pattern matches
+                    # directories only.
+                    path = os.path.join(path, "")
+            else:
+                path = str(Path(root_file).expanduser().resolve())
             root_file = path
         arguments.extend(["--", root_file])
     return arguments
