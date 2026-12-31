@@ -218,6 +218,28 @@ def sum_of_weights_is_positive(weights: np.ndarray) -> bool:
     return float(np.sum(relative)) > _cancellation_tolerance(relative)
 
 
+def _variance_coordinates(values: np.ndarray, origin: float | None = None) -> np.ndarray:
+    """Shift values to a nearby finite origin before finding their spread."""
+
+    finite_mask = np.isfinite(values)
+    finite = values[finite_mask]
+    if not finite.size:
+        return values
+    with np.errstate(over="ignore"):
+        shifted: np.ndarray = values - (finite[0] if origin is None else origin)
+    if not np.all(np.isfinite(shifted[finite_mask])):
+        # An extreme difference overflowed. Keep the original zero origin
+        # rather than introducing a non-finite value through translation.
+        return values
+    return shifted
+
+
+def population_standard_deviation(values: np.ndarray) -> float:
+    """Return the population standard deviation, ignoring NaNs."""
+
+    return float(np.nanstd(_variance_coordinates(values)))
+
+
 def describe_weighted_array(values: np.ndarray, weights: np.ndarray) -> dict[str, float]:
     """Return weighted summary statistics for aligned values and weights.
 
@@ -257,7 +279,28 @@ def describe_weighted_array(values: np.ndarray, weights: np.ndarray) -> dict[str
         return result
 
     mean = float(np.sum(relative_weights * selected_values) / sum_relative)
-    variance = float(np.sum(relative_weights * (selected_values - mean) ** 2) / sum_relative)
     result["weighted mean"] = mean
+
+    # Keep the reported mean in the original coordinates, but calculate the
+    # deviations from a mean in shifted coordinates. Otherwise its rounding can
+    # be as large as the spread itself. Zero-weight observations do not set the
+    # origin or contribute to the variance.
+    if np.all(np.isfinite(selected_values)) and np.all(np.isfinite(relative_weights)):
+        active = relative_weights != 0
+        variance_weights = relative_weights[active]
+        active_values = selected_values[active]
+        # Anchor on a sample with the largest absolute weight so a distant,
+        # negligible observation cannot erase the spread of dominant samples.
+        origin = float(active_values[np.argmax(np.abs(variance_weights))])
+        variance_values = _variance_coordinates(active_values, origin)
+        variance_mean = float(np.sum(variance_weights * variance_values) / sum_relative)
+    else:
+        # Retain the previous NaN behavior for non-finite inputs.
+        variance_weights = relative_weights
+        variance_values = selected_values
+        variance_mean = mean
+    variance = float(
+        np.sum(variance_weights * (variance_values - variance_mean) ** 2) / sum_relative
+    )
     result["weighted std"] = float(np.sqrt(variance)) if variance >= 0 else np.nan
     return result

@@ -115,6 +115,83 @@ def test_uniform_weights_reproduce_unweighted_statistics() -> None:
     assert summary["N_eff"] == pytest.approx(len(values))
 
 
+@pytest.mark.parametrize("offset", [0.0, float(2**52), -float(2**52)])
+@pytest.mark.parametrize("weights", [[1.0, 1.0], [1.0, 3.0]])
+def test_weighted_standard_deviation_is_translation_invariant(offset, weights) -> None:
+    values = np.array([offset, offset + 1.0])
+    weights = np.array(weights)
+    original = values.copy()
+    expected = describe_weighted_array(np.array([0.0, 1.0]), weights)
+
+    summary = describe_weighted_array(values, weights)
+
+    assert summary["weighted std"] == pytest.approx(expected["weighted std"])
+    assert summary["weighted mean"] == pytest.approx(np.average(values, weights=weights))
+    assert summary["sum of weights"] == expected["sum of weights"]
+    assert summary["N_eff"] == expected["N_eff"]
+    np.testing.assert_array_equal(values, original)
+
+
+def test_weighted_standard_deviation_keeps_signed_weights() -> None:
+    weights = np.array([2.0, -1.0, 2.0])
+    values = float(2**52) + np.array([0.0, 1.0, 3.0])
+    assert describe_weighted_array(values, weights)["weighted std"] == pytest.approx(
+        np.sqrt(26.0 / 9.0)
+    )
+
+
+def test_zero_weight_extreme_value_does_not_change_weighted_standard_deviation() -> None:
+    offset = float(2**52)
+    values = np.array([-1e308, offset, offset + 1.0])
+    weights = np.array([0.0, 1.0, 1.0])
+    with np.errstate(over="raise", invalid="raise"):
+        summary = describe_weighted_array(values, weights)
+    assert summary["weighted std"] == pytest.approx(0.5)
+    assert (
+        summary["weighted mean"]
+        == describe_weighted_array(values[1:], weights[1:])["weighted mean"]
+    )
+
+
+def test_tiny_weight_distant_value_does_not_erase_weighted_spread() -> None:
+    values = np.array([1e16, 0.0, 1.0])
+    weights = np.array([1e-40, 1.0, 1.0])
+    mean = np.average(values, weights=weights)
+    expected = np.sqrt(np.average((values - mean) ** 2, weights=weights))
+    summary = describe_weighted_array(values, weights)
+    assert summary["weighted std"] == pytest.approx(expected, rel=1e-12)
+
+
+@pytest.mark.parametrize("tiny_weight", [1e-100, -1e-100, 1e-33, -1e-33])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_mixed_sign_distant_value_does_not_erase_weighted_spread(tiny_weight, reverse) -> None:
+    offset = float(2**52)
+    values = np.array([-offset, offset, offset + 1.0])
+    weights = np.array([tiny_weight, 1.0, 1.0])
+    offsets = np.array([-2 * offset, 0.0, 1.0])
+    mean = np.average(offsets, weights=weights)
+    expected = np.sqrt(np.average((offsets - mean) ** 2, weights=weights))
+    if reverse:
+        values = values[::-1]
+        weights = weights[::-1]
+
+    with np.errstate(over="raise", invalid="raise"):
+        summary = describe_weighted_array(values, weights)
+    assert summary["weighted std"] == pytest.approx(expected, rel=1e-12)
+
+
+def test_weighted_standard_deviation_preserves_undefined_missing_values() -> None:
+    summary = describe_weighted_array(np.array([np.nan, 1.0]), np.ones(2))
+    assert np.isnan(summary["weighted mean"])
+    assert np.isnan(summary["weighted std"])
+
+
+def test_weighted_standard_deviation_mixed_sign_extremes() -> None:
+    values = np.array([-1e308, 1e308])
+    with np.errstate(over="ignore", invalid="raise"):
+        assert np.isinf(describe_weighted_array(values, np.ones(2))["weighted std"])
+
+
 def test_negative_weights_with_positive_sum_keep_weighted_mean() -> None:
     summary = describe_weighted_array(np.array([1.0, 2.0, 3.0]), np.array([1.0, -0.5, 1.0]))
     assert summary["sum of weights"] == pytest.approx(1.5)

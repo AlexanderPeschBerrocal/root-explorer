@@ -405,6 +405,35 @@ def test_filters_downsampling_and_descriptions() -> None:
         apply_range_cuts([np.array([1.0]), np.array([2.0, 3.0])], [])
 
 
+@pytest.mark.parametrize("offset", [0.0, float(2**52), -float(2**52)])
+def test_describe_array_standard_deviation_is_translation_invariant(offset: float) -> None:
+    values = np.array([np.nan, offset, offset + 1.0])
+    original = values.copy()
+
+    summary = describe_array("x", values)
+
+    assert summary["std"] == pytest.approx(0.5)
+    assert summary["n"] == 3
+    assert summary["min"] == float(np.nanmin(values))
+    assert summary["median"] == float(np.nanmedian(values))
+    assert summary["mean"] == float(np.nanmean(values))
+    assert summary["max"] == float(np.nanmax(values))
+    np.testing.assert_array_equal(values, original)
+
+
+def test_describe_array_constant_large_values_have_zero_standard_deviation() -> None:
+    values = np.full(3, float(2**52 + 1))
+    assert describe_array("x", values)["std"] == 0.0
+
+
+def test_describe_array_mixed_sign_extremes_do_not_gain_an_invalid_subtraction() -> None:
+    # The original summary's squared deviations exceed float64 range here.
+    # Centering on the first sample must not additionally make the result NaN.
+    values = np.array([-1e308, 1e308])
+    with np.errstate(over="ignore", invalid="raise"):
+        assert np.isinf(describe_array("x", values)["std"])
+
+
 def test_static_and_plotly_figures_export() -> None:
     fig, ax = plt.subplots(figsize=(2.0, 1.0))
     render_static_plot(
