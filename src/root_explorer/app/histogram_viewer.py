@@ -12,14 +12,15 @@ from ..io.root import ObjectReadError, RemoteBackendUnavailableError, object_rea
 from ..io.source import SourceVersion, source_version
 from ..plotting.histograms import (
     HistogramPlotSpec,
+    draw_persisted_fit,
     fit_persisted_histogram,
     render_histogram_data,
+    supports_per_unit_fit,
 )
 from ..plotting.plots import (
     InvalidAxisLimitError,
     InvalidAxisScaleError,
     InvalidColorScaleError,
-    draw_fit_overlay,
     validate_plot_labels,
 )
 from .controls import color_scale_controls, fit_controls, slider_or_number_input
@@ -129,7 +130,17 @@ def render_histogram_controls(
         if h.ndim == 1 and not data.is_profile
         else None
     )
-    settings = (style, labels, fit_config)
+    fit_per_unit = False
+    if fit_config is not None and supports_per_unit_fit(data):
+        fit_per_unit = st.checkbox(
+            "Contents are per unit of x, or averages",
+            key=f"persisted_{identity}_fit_per_unit",
+            help=(
+                "Leave off for counts. When selected, the fit multiplies each bin's content "
+                "and error by its width. Weighted fits then require stored Sumw2."
+            ),
+        )
+    settings = (style, labels, fit_config, fit_per_unit)
     make_plot = st.button(
         "Make plot",
         key="hist_make_plot",
@@ -140,19 +151,27 @@ def render_histogram_controls(
         figure = None
         try:
             validate_plot_labels(labels)
-            spec = HistogramPlotSpec(root_path, object_path, style, labels, fit_config=fit_config)
+            spec = HistogramPlotSpec(
+                root_path,
+                object_path,
+                style,
+                labels,
+                fit_config=fit_config,
+                fit_per_unit=fit_per_unit,
+            )
             fit_result = None
             if fit_config is not None:
                 with st.spinner("Fitting histogram…"):
-                    fit_result = fit_persisted_histogram(data, fit_config)
+                    fit_result = fit_persisted_histogram(data, fit_config, per_unit=fit_per_unit)
+            warnings: list[str] = []
             with st.spinner("Rendering plot…"):
-                figure = render_histogram_data(data, spec.style, spec.labels)
-                if fit_result is not None and fit_result.success:
-                    draw_fit_overlay(figure.axes[0], h, fit_result)
-                    figure.tight_layout()
+                figure = render_histogram_data(
+                    data, spec.style, spec.labels, per_unit=fit_per_unit, warnings=warnings
+                )
+                if fit_result is not None:
+                    draw_persisted_fit(figure, data, fit_result, per_unit=fit_per_unit)
             from ..plotting.histogram_codegen import generate_histogram_plot_code
 
-            warnings = []
             try:
                 code = generate_histogram_plot_code(spec)
             except (ValueError, TypeError, RuntimeError, OSError) as exc:
@@ -167,6 +186,7 @@ def render_histogram_controls(
                     "file_name": "root_histogram",
                     "warnings": warnings,
                     "fit_result": fit_result,
+                    "fit_per_unit": fit_per_unit,
                     "settings": settings,
                 },
             )

@@ -657,7 +657,7 @@ def fit_controls(
         "Use stored bin variances (weighted least squares)",
         key=variances_key,
         help=(
-            "Weight each bin by its stored variance, sum(w²). A stored histogram without "
+            "Weight each bin by its stored variance, sum(w²). A stored count histogram without "
             "Sumw2 uses ROOT's default √N errors, which assume unweighted counts. When "
             "disabled, all selected bins receive equal weight."
         ),

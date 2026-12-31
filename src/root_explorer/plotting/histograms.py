@@ -16,6 +16,7 @@ from .plots import (
     apply_axis_limits,
     apply_log_histogram_y_axis,
     create_static_figure,
+    draw_fit_overlay,
     draw_histogram_2d,
 )
 
@@ -27,13 +28,16 @@ class HistogramPlotSpec:
     style: dict[str, Any]
     labels: dict[str, str]
     fit_config: FitConfig | None = None
+    fit_per_unit: bool = False
 
 
-def histogram_errors(data: PersistedHistogram) -> np.ndarray | None:
-    """Retrieve uncertainties without inventing Poisson errors for profiles."""
+def histogram_errors(data: PersistedHistogram, *, per_unit: bool = False) -> np.ndarray | None:
+    """Use ROOT's fallback Poisson errors only for counts."""
     variance = data.profile_variances
     if variance is None:
         if data.histogram.storage_type is not hist.storage.Weight:
+            if per_unit:
+                return None
             # Without Sumw2, ROOT's error is the root of the absolute bin content.
             return np.asarray(np.sqrt(np.abs(data.histogram.values())), dtype=float)
         variance = data.histogram.variances()
@@ -43,11 +47,36 @@ def histogram_errors(data: PersistedHistogram) -> np.ndarray | None:
     return np.asarray(np.sqrt(np.clip(variances, 0, None)), dtype=float)
 
 
-def fit_persisted_histogram(data: PersistedHistogram, config: FitConfig) -> FitResult:
+def supports_per_unit_fit(data: PersistedHistogram) -> bool:
+    """Offer the choice only where bin widths can affect the fitted shape."""
+    if data.is_profile or data.histogram.ndim != 1:
+        return False
+    axis = data.histogram.axes[0]
+    if isinstance(axis, hist.axis.Regular) and axis.transform is None:
+        return False
+    widths = axis.widths
+    if len(widths) < 2:
+        return False
+    # Rounding the edges of an equal grid at a large offset can make
+    # adjacent widths differ by one unit in the last place of the edges.
+    atol = np.spacing(np.max(np.abs(axis.edges)))
+    return not np.isclose(np.min(widths), np.max(widths), rtol=1e-12, atol=atol)
+
+
+def fit_persisted_histogram(
+    data: PersistedHistogram, config: FitConfig, *, per_unit: bool = False
+) -> FitResult:
     """Fit with the same uncertainties that the error bars display.
 
-    ROOT histograms persisted without Sumw2 carry sqrt(|N|) errors.
+    ROOT's fallback sqrt(|N|) errors apply only to counts.
     """
+    if per_unit:
+        if not supports_per_unit_fit(data):
+            raise ValueError("Per-unit fitting requires a non-profile TH1 with unequal bin widths.")
+        # hist scales a copy, multiplying stored variances by the squared widths.
+        # Without Sumw2, let the fitter reject variance weighting as usual.
+        integrated = data.histogram * data.histogram.axes[0].widths
+        return fit_histogram_1d(integrated, config)
     errors = histogram_errors(data) if config.use_variances else None
     # Without Sumw2, Uproot gives a storage without variances.
     count_errors = (
@@ -59,6 +88,17 @@ def fit_persisted_histogram(data: PersistedHistogram, config: FitConfig) -> FitR
         variances=None if errors is None else np.square(errors),
         count_errors=count_errors,
     )
+
+
+def draw_persisted_fit(
+    figure: Any, data: PersistedHistogram, result: FitResult, *, per_unit: bool
+) -> None:
+    """Draw bin integrals or bin averages in the original histogram's units."""
+    if result.success:
+        draw_fit_overlay(
+            figure.axes[0], data.histogram, result, density_denominator=1.0 if per_unit else None
+        )
+        figure.tight_layout()
 
 
 def visible_profile_occupancy(data: PersistedHistogram) -> np.ndarray:
@@ -75,7 +115,12 @@ def visible_profile_occupancy(data: PersistedHistogram) -> np.ndarray:
 
 
 def render_histogram_data(
-    data: PersistedHistogram, style: dict[str, Any], labels: dict[str, str]
+    data: PersistedHistogram,
+    style: dict[str, Any],
+    labels: dict[str, str],
+    *,
+    per_unit: bool = False,
+    warnings: list[str] | None = None,
 ) -> Any:
     """Draw prepared histogram bins directly; never reconstruct pseudo-events."""
     h = data.histogram
@@ -94,7 +139,11 @@ def render_histogram_data(
             if mode in {"Step", "Step + error bars", "Filled"}:
                 ax.stairs(display_values, edges, fill=(mode == "Filled"), color="tab:blue")
             if mode in {"Error bars", "Step + error bars"}:
-                errors = histogram_errors(data)
+                errors = histogram_errors(data, per_unit=per_unit)
+                if per_unit and errors is None and warnings is not None:
+                    warnings.append(
+                        "Error bars omitted for per-unit contents or averages without stored Sumw2."
+                    )
                 centers = (edges[:-1] + edges[1:]) / 2
                 ax.errorbar(
                     centers[occupied],

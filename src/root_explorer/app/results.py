@@ -262,9 +262,12 @@ def show_cached_plot_result(
             unit_area = isinstance(normalisation, HistogramNormalisationResult) and (
                 normalisation.valid
             )
+            model_help = _MODEL_FUNCTION_UNIT_AREA_HELP if unit_area else _MODEL_FUNCTION_HELP
+            if result.get("fit_per_unit"):
+                model_help = "The plotted curve shows the average of the function over each bin."
             st.caption(
                 f"Model function: {formula}".rstrip(),
-                help=_MODEL_FUNCTION_UNIT_AREA_HELP if unit_area else _MODEL_FUNCTION_HELP,
+                help=model_help,
             )
         if result.get("histogram_flow_mode") == "fold":
             st.caption(
