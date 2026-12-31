@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
 import types
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import hist
@@ -13,6 +15,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 import uproot
+from conftest import _histogram
 from matplotlib.colors import to_rgba
 from streamlit.testing.v1 import AppTest
 from uproot.writing.identify import to_TAxis, to_TH1x, to_TH2x, to_TProfile, to_TProfile2D
@@ -29,6 +32,7 @@ from root_explorer.plotting.histograms import (
     fit_persisted_histogram,
     histogram_errors,
     render_histogram_data,
+    supports_per_unit_fit,
     visible_profile_occupancy,
 )
 
@@ -550,6 +554,7 @@ def test_exported_fit_has_the_layout_of_the_app(tmp_path, monkeypatch, model, lo
     at.slider(key="hist_fig_height").set_value(size[1]).run()
     next(item for item in at.checkbox if item.label == "Log y-axis").set_value(log_y).run()
     next(item for item in at.checkbox if item.label == "Enable fit").check().run()
+    assert not any("per unit of x" in item.label for item in at.checkbox)
     next(item for item in at.selectbox if item.label == "Fit model").select(model).run()
     at.button(key="hist_make_plot").click().run()
     assert not at.exception
@@ -570,6 +575,127 @@ def test_exported_fit_has_the_layout_of_the_app(tmp_path, monkeypatch, model, lo
         )
     finally:
         plt.close(exported)
+
+
+def test_per_unit_choice_distinguishes_unequal_bins_from_roundoff(tmp_path):
+    path = tmp_path / "widths.root"
+    # Keep the original variable edges, including differences below 1e-5.
+    with uproot.recreate(path) as file:
+        file["unequal"] = _histogram([0, 1, 2.000005, 3.000014], [1, 1, 1])
+        file["equal"] = _histogram(1e9 + np.linspace(0, 1, 11), np.ones(10))
+    assert supports_per_unit_fit(read_histogram(str(path), "unequal"))
+    assert not supports_per_unit_fit(read_histogram(str(path), "equal"))
+
+
+@pytest.mark.parametrize(
+    ("axis", "expected"),
+    [
+        (hist.axis.Regular(29, 1e9, 1e9 + 2.9), False),
+        (hist.axis.Regular(4, 1, 16, transform=hist.axis.transform.log), True),
+        # At 1e15 the spacing between adjacent floats is 0.125.
+        (hist.axis.Variable(1e15 + np.array([0, 1, 2.125, 3.125, 4.25])), False),
+        (hist.axis.Variable(1e15 + np.array([0, 1.125, 2.125, 3.375, 4.5])), True),
+        (hist.axis.Variable(1e15 + np.array([0, 1, 2.5, 3.5, 5])), True),
+    ],
+)
+def test_per_unit_choice_uses_physical_bin_widths(tmp_path, axis, expected):
+    path = tmp_path / "physical_widths.root"
+    with uproot.recreate(path) as file:
+        file["h"] = hist.Hist(axis)
+    assert supports_per_unit_fit(read_histogram(str(path), "h")) is expected
+
+
+def test_per_unit_error_bars_require_stored_variances(tmp_path):
+    path = tmp_path / "efficiency.root"
+    edges = [0, 1, 3, 6]
+    values = [0.25] * 3
+    with uproot.recreate(path) as file:
+        file["plain"] = _histogram(edges, values)
+        file["weighted"] = _histogram(edges, values, variances=[0.01] * 3)
+    plain = read_histogram(str(path), "plain")
+    np.testing.assert_allclose(histogram_errors(plain), 0.5)
+    assert histogram_errors(plain, per_unit=True) is None
+    weighted = read_histogram(str(path), "weighted")
+    np.testing.assert_allclose(histogram_errors(weighted, per_unit=True), 0.1)
+
+
+def test_unequal_bin_fit_per_unit_is_opt_in_and_exported(tmp_path, monkeypatch):
+    path = tmp_path / "flat.root"
+    edges = np.array([0, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 10])
+    with uproot.recreate(path) as file:
+        file["density"] = (np.full(len(edges) - 1, 100.0), edges)
+    at = AppTest.from_file(PROJECT_ROOT / "streamlit_app.py", default_timeout=30).run()
+    at.text_input(key="root_path").input(str(path)).run()
+    at.button(key="root_object_open").click().run()
+    mode = next(item for item in at.selectbox if item.label == "Drawing mode")
+    mode.select("Step + error bars").run()
+    next(item for item in at.checkbox if item.label == "Enable fit").check().run()
+    next(item for item in at.selectbox if item.label == "Fit model").select("Exponential").run()
+    at.button(key="hist_make_plot").click().run()
+    per_unit = next(item for item in at.checkbox if "per unit of x" in item.label)
+    assert not per_unit.value
+    default = at.session_state["root_histogram_result"]
+    assert default["fit_result"].parameters["k"] < -0.5
+    assert default["figure"].axes[0].containers[0].has_yerr
+    per_unit.check().run()
+    assert any("settings have changed" in info.value for info in at.info)
+    at.button(key="hist_make_plot").click().run()
+    assert not at.exception
+    result = at.session_state["root_histogram_result"]
+    assert result["fit_result"].success
+    assert result["fit_result"].parameters == pytest.approx({"A": 100, "k": 0}, abs=1e-7)
+    model = next(item for item in at.caption if item.value.startswith("Model function:"))
+    assert "average" in model.help
+    warning = "Error bars omitted for per-unit contents or averages without stored Sumw2."
+    assert any(item.value == warning for item in at.warning)
+
+    monkeypatch.setattr(plt, "show", lambda: None)
+    module = types.ModuleType("exported_per_unit")
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    exec(result["code"], module.__dict__)
+    with redirect_stdout(io.StringIO()) as output:
+        module.main()
+    exported = plt.gcf()
+    try:
+        assert f"ROOT Explorer warning: {warning}" in output.getvalue().splitlines()
+        for figure in (result["figure"], exported):
+            ax = figure.axes[0]
+            np.testing.assert_allclose(ax.patches[1].get_data().values, 100)
+            assert not ax.containers[0].has_yerr
+            np.testing.assert_allclose(ax.containers[0].lines[0].get_ydata(), 100)
+    finally:
+        plt.close(exported)
+
+    # Without Sumw2, a density has no count-based uncertainty to use for weighting.
+    weighted = fit_persisted_histogram(
+        read_histogram(str(path), "density"),
+        FitConfig("Exponential", use_variances=True),
+        per_unit=True,
+    )
+    assert not weighted.success
+    assert "variances" in weighted.message
+
+
+@pytest.mark.parametrize("use_variances", [False, True])
+def test_per_unit_fit_matches_explicit_bin_integrals(tmp_path, use_variances):
+    path = tmp_path / "weighted.root"
+    edges = np.array([0, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 10])
+    widths = np.diff(edges)
+    values = np.array([100, 98, 94, 91, 72, 67, 44, 18])
+    errors = np.array([4, 3, 2, 0, 1, 2, 1, 3])
+    with uproot.recreate(path) as file:
+        file["density"] = _histogram(edges, values, variances=errors**2)
+        file["counts"] = _histogram(edges, values * widths, variances=(errors * widths) ** 2)
+    config = FitConfig("Exponential", fit_range=(0.1, 9), use_variances=use_variances)
+    data = read_histogram(str(path), "density")
+    result = fit_persisted_histogram(data, config, per_unit=True)
+    counts = fit_persisted_histogram(read_histogram(str(path), "counts"), config)
+    assert result.success and counts.success
+    assert result.bins_excluded == (1 if use_variances else 0)
+    assert result.parameters == pytest.approx(counts.parameters)
+    assert result.statistic == pytest.approx(counts.statistic)
+    np.testing.assert_array_equal(data.histogram.values(), values)
+    np.testing.assert_array_equal(histogram_errors(data), errors)
 
 
 @pytest.mark.parametrize("encoding", ["ascii", "cp1252"])

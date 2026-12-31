@@ -164,9 +164,9 @@ The built-in models are densities per unit of x, integrated over each bin:
 | Crystal Ball | Gaussian core $A \exp(-t^2/2)$, $t = (x-\mu)/\sigma$, with a power-law tail below $t = -\alpha$ of exponent $n$ |
 | Double-sided Crystal Ball | Gaussian core with power-law tails below $t = -\alpha_L$ (exponent $n_L$) and above $t = \alpha_R$ (exponent $n_R$) |
 
-So $A$ is the peak height of this density for the peak models. In a histogram that is
-not normalised to unit area, the bin at the peak contains about $A$ times the bin
-width, if the bins are narrow compared with the peak. For the Exponential, $A$ is the
+So $A$ is the peak height of this density for the peak models. In a histogram of
+counts, the bin at the peak contains about $A$ times the bin width, if the bins
+are narrow compared with the peak. For the Exponential, $A$ is the
 density at the reference point $x_0$, the centre of the bins actually fitted; it is
 shown with the fit result and in exported scripts. Typed fit ranges that select the
 same bins therefore give the same parameters. Default parameter bounds are also
@@ -175,6 +175,20 @@ derived from the fitted bins only.
 This is available for histograms built from TTree/RNTuple branches and
 persisted `TH1*` ROOT objects. Fitting of `TProfile` bin means is
 not yet supported.
+
+For a stored `TH1*` with **unequal bin widths**, leave **Contents are per unit
+of x, or averages** off for counts. Turn it on if the contents have already
+been divided by the bin width (for example with ROOT's `Scale(1, "width")`)
+or represent bin averages, such as efficiencies. The file cannot reliably
+distinguish these cases. A flat density of 100, for example, corresponds to
+10 counts in a bin of width 0.1 and 40 in a bin of width 0.4.
+
+With this option, the fit multiplies each content and its error by the bin
+width to compare with the model integral. Ordinary least squares gives equal
+weight to the resulting integrals, so the same density difference contributes
+more in a wider bin. The plot and exported script show the original contents
+and the fitted **bin averages** (integrals divided by bin widths). This does
+not normalise the histogram to unit area.
 
 ROOT Explorer uses **binned least squares**, not a Poisson likelihood.
 Ordinary least squares assigns equal importance to every selected bin.
@@ -186,7 +200,11 @@ default. Bins with non-finite or non-positive variances (for example empty
 bins) are excluded and reported; they do not affect starting parameter
 estimates.
 
-For a stored `TH1*` object, the fit uses the same per-bin errors as the drawn
+For per-unit contents or averages, weighted fits require stored `Sumw2`.
+If it is missing, disable **Use stored bin variances** for ordinary least squares.
+When error bars are requested, the app and exported script keep the points
+and explain why no error bars can be drawn in this case.
+For stored counts, the fit uses the same per-bin errors as the drawn
 error bars: its stored `sum(w²)`, or for a histogram saved without `Sumw2`,
 ROOT's default errors $\sqrt{|N|}$ of the bin contents. The fit result then names
 the objective *with √N errors* and notes the assumption: $\sqrt{N}$ is only a
