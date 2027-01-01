@@ -22,6 +22,7 @@ from scipy.stats import gaussian_kde
 
 from ..analysis.arrays import align_arrays, filter_finite_counted
 from ..analysis.fitting import FitResult, model_bin_integrals
+from ..analysis.statistics import population_standard_deviation
 
 
 class InvalidAxisScaleError(ValueError):
@@ -776,7 +777,7 @@ def describe_array(name: str, arr: np.ndarray) -> dict[str, Any]:
         "min": float(np.nanmin(values)),
         "median": float(np.nanmedian(values)),
         "mean": float(np.nanmean(values)),
-        "std": float(np.nanstd(values)),
+        "std": population_standard_deviation(values),
         "max": float(np.nanmax(values)),
     }
 
